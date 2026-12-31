@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
+import { authLimiter } from './middleware/rateLimit.middleware';
 
 import authRoutes from './routes/auth.routes';
 import lcRoutes from './routes/lc.routes';
@@ -26,14 +26,6 @@ app.use(
 app.use(express.json({ limit: `${process.env.MAX_FILE_SIZE_MB ?? 10}mb` }));
 app.use(express.urlencoded({ extended: true }));
 
-// ─── Rate Limiting ───────────────────────────────────────────────────────────
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 15,
-  message: { error: 'TooManyRequests', message: 'Too many login attempts. Please try again later.' },
-  standardHeaders: true,
-  legacyHeaders: false,
-});
 
 // ─── Health Check ────────────────────────────────────────────────────────────
 const healthCheck = (_req: express.Request, res: express.Response) => {

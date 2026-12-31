@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { RiskAnalysisResult, AlternativeWording } from '@lc-copilot/shared'
+import type { RiskAnalysisResult, AlternativeWording, FeedbackRating } from '@lc-copilot/shared'
 import type { LCSessionDetail, ClauseWithAnalysis, OfficerDecisionData } from '../api/client'
 
 export type FilterMode = 'ALL' | 'HIGH' | 'UNACTIONED'
@@ -8,6 +8,7 @@ interface AnalysisProgress {
   total: number
   completed: number
   status: string
+  errorMessage?: string
 }
 
 interface LCStoreState {
@@ -29,11 +30,12 @@ interface LCStoreState {
   setAnalysisProgress: (progress: Partial<AnalysisProgress>) => void
   recordDecision: (clauseId: string, decision: OfficerDecisionData) => void
   markEscalated: (clauseId: string, note: string) => void
+  recordFeedback: (clauseId: string, rating: FeedbackRating) => void
   setFilterMode: (mode: FilterMode) => void
   reset: () => void
 }
 
-const defaultProgress: AnalysisProgress = { total: 0, completed: 0, status: 'idle' }
+const defaultProgress: AnalysisProgress = { total: 0, completed: 0, status: 'idle', errorMessage: undefined }
 
 export const useLCStore = create<LCStoreState>((set) => ({
   currentSession: null,
@@ -95,6 +97,13 @@ export const useLCStore = create<LCStoreState>((set) => ({
     set((state) => ({
       clauses: state.clauses.map((c) =>
         c.id === clauseId ? { ...c, isEscalated: true, escalationNote: note } : c
+      ),
+    })),
+
+  recordFeedback: (clauseId, rating) =>
+    set((state) => ({
+      clauses: state.clauses.map((c) =>
+        c.id === clauseId ? { ...c, feedbackRating: rating } : c
       ),
     })),
 

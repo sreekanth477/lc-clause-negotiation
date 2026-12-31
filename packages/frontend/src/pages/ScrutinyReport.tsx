@@ -4,17 +4,20 @@ import { ArrowLeft, CheckCircle, Loader2, AlertCircle, Printer } from 'lucide-re
 import { api } from '../api/client'
 import { ScrutinyReportViewer } from '../components/report/ScrutinyReportViewer'
 import { ExportButtons } from '../components/report/ExportButtons'
+import { useToast } from '../components/shared/Toast'
 import type { ScrutinyReport as ScrutinyReportType } from '@lc-copilot/shared'
 
 export const ScrutinyReport: React.FC = () => {
   const { id: sessionId } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { success: toastSuccess, error: toastError } = useToast()
 
   const [report, setReport] = useState<ScrutinyReportType | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [completing, setCompleting] = useState(false)
   const [completed, setCompleted] = useState(false)
+  const [completeError, setCompleteError] = useState<string | null>(null)
 
   useEffect(() => {
     if (!sessionId) return
@@ -41,11 +44,24 @@ export const ScrutinyReport: React.FC = () => {
   const handleComplete = async () => {
     if (!sessionId) return
     setCompleting(true)
+    setCompleteError(null)
     try {
       await api.lc.completeSession(sessionId)
       setCompleted(true)
-    } catch {
-      // Handle error
+      toastSuccess('Session completed', 'This LC review session has been marked as complete.')
+    } catch (err: unknown) {
+      const apiMessage =
+        typeof err === 'object' &&
+        err !== null &&
+        'response' in err &&
+        typeof (err as { response?: { data?: { message?: unknown } } }).response?.data?.message === 'string'
+          ? (err as { response: { data: { message: string } } }).response.data.message
+          : null
+      const msg =
+        apiMessage ||
+        (err instanceof Error ? err.message : 'Failed to mark session as complete. Please try again.')
+      setCompleteError(msg)
+      toastError('Could not complete session', msg)
     } finally {
       setCompleting(false)
     }
@@ -113,6 +129,13 @@ export const ScrutinyReport: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {completeError && (
+        <div role="alert" className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-red-700 text-sm flex items-center gap-2 print:hidden">
+          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+          {completeError}
+        </div>
+      )}
 
       {!allHighActioned && !completed && (
         <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-amber-700 text-sm flex items-center gap-2 print:hidden">

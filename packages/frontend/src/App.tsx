@@ -6,7 +6,7 @@ import {
   Navigate,
   useNavigate,
 } from 'react-router-dom'
-import { Shield, Loader2, AlertCircle, Eye, EyeOff } from 'lucide-react'
+import { Shield, Loader2, AlertCircle, Eye, EyeOff, ChevronDown, ChevronUp } from 'lucide-react'
 import { ToastProvider } from './components/shared/Toast'
 import { AppShell } from './components/layout/AppShell'
 import { Dashboard } from './pages/Dashboard'
@@ -46,11 +46,15 @@ const RoleGuard: React.FC<{
 
 // ─── Login page ───────────────────────────────────────────────────────────────
 
+const SHOW_DEMO_CREDENTIALS =
+  import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO_CREDENTIALS === 'true'
+
 const LoginPage: React.FC = () => {
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showDemoHint, setShowDemoHint] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -166,12 +170,44 @@ const LoginPage: React.FC = () => {
           </form>
         </div>
 
-        {/* Demo hint */}
-        <div className="mt-4 bg-blue-50 border border-blue-200 rounded-xl px-4 py-3 text-xs text-blue-700">
-          <p className="font-semibold mb-1">Demo credentials</p>
-          <p>trade.rm@bank.com / <span className="font-mono">password123</span></p>
-          <p>compliance@bank.com / <span className="font-mono">password123</span></p>
-        </div>
+        {/* Demo hint (dev or VITE_SHOW_DEMO_CREDENTIALS=true only, collapsed by default) */}
+        {SHOW_DEMO_CREDENTIALS && (
+          <div className="mt-4 bg-blue-50 border border-blue-200 rounded-xl px-4 py-2.5 text-xs text-blue-700">
+            <button
+              type="button"
+              onClick={() => setShowDemoHint((v) => !v)}
+              aria-expanded={showDemoHint}
+              className="w-full flex items-center justify-between font-semibold text-left"
+            >
+              <span>Demo credentials</span>
+              {showDemoHint ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+            {showDemoHint && (
+              <div className="mt-2 pt-2 border-t border-blue-200 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span>trade.rm@bank.com / <span className="font-mono">password123</span></span>
+                  <button
+                    type="button"
+                    onClick={() => { setEmail('trade.rm@bank.com'); setPassword('password123') }}
+                    className="text-[11px] font-medium underline hover:text-blue-900"
+                  >
+                    Fill
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span>compliance@bank.com / <span className="font-mono">password123</span></span>
+                  <button
+                    type="button"
+                    onClick={() => { setEmail('compliance@bank.com'); setPassword('password123') }}
+                    className="text-[11px] font-medium underline hover:text-blue-900"
+                  >
+                    Fill
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <p className="text-center text-xs text-gray-400 mt-4">
           LC Clause Negotiation Copilot &copy; {new Date().getFullYear()}
         </p>

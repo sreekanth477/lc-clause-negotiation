@@ -3,6 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { authenticate } from '../middleware/auth.middleware';
 import { logAuditEvent, AuditEventType } from '../middleware/audit.middleware';
+import { aiLimiter, exportLimiter } from '../middleware/rateLimit.middleware';
 import {
   createSession,
   getSessions,
@@ -35,6 +36,7 @@ router.use(authenticate);
 // POST /api/lc/sessions/extract-text
 router.post(
   '/extract-text',
+  exportLimiter,
   upload.single('file'),
   async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
@@ -93,7 +95,7 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction): Prom
 });
 
 // POST /api/lc/sessions/:id/parse
-router.post('/:id/parse', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.post('/:id/parse', aiLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const clauses = await parseSessionClauses(req.params.id, req.user!.userId, req.user!.role);
     res.json({ clauses });
@@ -103,7 +105,7 @@ router.post('/:id/parse', async (req: Request, res: Response, next: NextFunction
 });
 
 // POST /api/lc/sessions/:id/analyse  (SSE)
-router.post('/:id/analyse', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.post('/:id/analyse', aiLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     await analyseSessionClauses(req.params.id, req.user!.userId, req.user!.role, res);
   } catch (error) {
@@ -128,7 +130,7 @@ router.patch('/:id/status', async (req: Request, res: Response, next: NextFuncti
 });
 
 // GET /api/lc/sessions/:id/report
-router.get('/:id/report', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/:id/report', aiLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const session = await getSessionById(req.params.id, req.user!.userId, req.user!.role);
 
@@ -174,7 +176,7 @@ router.get('/:id/report', async (req: Request, res: Response, next: NextFunction
 });
 
 // GET /api/lc/sessions/:id/export/pdf
-router.get('/:id/export/pdf', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/:id/export/pdf', exportLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     await assertSessionAccess(req.params.id, req.user!.userId, req.user!.role);
     const pdfBuffer = await exportToPDF(req.params.id);
@@ -188,7 +190,7 @@ router.get('/:id/export/pdf', async (req: Request, res: Response, next: NextFunc
 });
 
 // GET /api/lc/sessions/:id/export/docx
-router.get('/:id/export/docx', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+router.get('/:id/export/docx', exportLimiter, async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     await assertSessionAccess(req.params.id, req.user!.userId, req.user!.role);
     const docxBuffer = await exportToDOCX(req.params.id);

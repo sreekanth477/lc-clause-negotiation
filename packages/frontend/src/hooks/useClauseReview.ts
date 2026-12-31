@@ -5,7 +5,7 @@ import type { ClauseAnalysisSSEEvent } from '@lc-copilot/shared'
 interface UseClauseReviewResult {
   startAnalysis: () => void
   isAnalysing: boolean
-  progress: { total: number; completed: number; status: string }
+  progress: { total: number; completed: number; status: string; errorMessage?: string }
 }
 
 type AnalysisMessage =
@@ -34,7 +34,7 @@ export function useClauseReview(sessionId: string): UseClauseReviewResult {
     let receivedComplete = false
 
     setIsAnalysing(true)
-    setAnalysisProgress({ status: 'analysing', total: clauses.length, completed: 0 })
+    setAnalysisProgress({ status: 'analysing', total: clauses.length, completed: 0, errorMessage: undefined })
 
     const handleMessage = (message: AnalysisMessage) => {
       if ('type' in message) {
@@ -75,6 +75,25 @@ export function useClauseReview(sessionId: string): UseClauseReviewResult {
           signal: controller.signal,
         })
 
+        if (response.status === 401) {
+          localStorage.removeItem('lc_token')
+          localStorage.removeItem('lc_user')
+          window.location.href = '/login'
+          return
+        }
+
+        if (response.status === 429) {
+          let message = 'Too many analysis requests. Please wait a few minutes and try again.'
+          try {
+            const payload = (await response.json()) as { message?: string }
+            if (payload?.message) message = payload.message
+          } catch {
+            // Use default rate-limit message
+          }
+          setAnalysisProgress({ status: 'error', errorMessage: message })
+          return
+        }
+
         if (!response.ok) {
           throw new Error(`Analysis request failed (HTTP ${response.status})`)
         }
@@ -106,11 +125,15 @@ export function useClauseReview(sessionId: string): UseClauseReviewResult {
           total: clauses.length,
           completed,
           status: receivedComplete && errorCount === 0 ? 'complete' : 'error',
+          errorMessage: undefined,
         })
       } catch (error) {
         if (!controller.signal.aborted) {
           console.error('Clause analysis failed:', error)
-          setAnalysisProgress({ status: 'error' })
+          setAnalysisProgress({
+            status: 'error',
+            errorMessage: error instanceof Error ? error.message : undefined,
+          })
         }
       } finally {
         if (controllerRef.current === controller) controllerRef.current = null

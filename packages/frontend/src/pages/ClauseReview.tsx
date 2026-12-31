@@ -59,7 +59,7 @@ export const ClauseReview: React.FC = () => {
     setFilterMode,
     recordDecision,
     markEscalated,
-    decisions,
+    recordFeedback,
   } = useLCStore()
 
   const { success: toastSuccess, error: toastError } = useToast()
@@ -132,6 +132,10 @@ export const ClauseReview: React.FC = () => {
     setFeedbackLoading(true)
     try {
       await api.clauses.submitFeedback(activeClause.id, { rating })
+      recordFeedback(activeClause.id, rating)
+      toastSuccess('Feedback recorded', 'Thank you for rating this analysis.')
+    } catch {
+      toastError('Failed to save feedback', 'Please try again.')
     } finally {
       setFeedbackLoading(false)
     }
@@ -299,7 +303,7 @@ export const ClauseReview: React.FC = () => {
 
           {!isAnalysing && progress.status === 'error' && (
             <p role="alert" className="text-sm text-red-600">
-              Some clauses could not be analysed. Check the service configuration and try again.
+              {progress.errorMessage || 'Some clauses could not be analysed. Check the service configuration and try again.'}
             </p>
           )}
         </div>
@@ -663,12 +667,19 @@ export const ClauseReview: React.FC = () => {
                 </button>
 
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-500">Was this analysis helpful?</span>
+                  <span className="text-xs text-gray-500">
+                    {activeClause.feedbackRating ? 'Feedback saved:' : 'Was this analysis helpful?'}
+                  </span>
                   <button
                     type="button"
                     disabled={feedbackLoading}
+                    aria-pressed={activeClause.feedbackRating === FeedbackRating.HELPFUL}
                     onClick={() => submitFeedback(FeedbackRating.HELPFUL)}
-                    className="p-1.5 rounded-lg text-green-600 hover:bg-green-50 transition-colors disabled:opacity-50"
+                    className={`p-1.5 rounded-lg text-green-600 transition-colors disabled:opacity-50 ${
+                      activeClause.feedbackRating === FeedbackRating.HELPFUL
+                        ? 'bg-green-100 ring-1 ring-green-400'
+                        : 'hover:bg-green-50'
+                    }`}
                     title="Helpful"
                   >
                     <ThumbsUp className="w-4 h-4" />
@@ -676,8 +687,13 @@ export const ClauseReview: React.FC = () => {
                   <button
                     type="button"
                     disabled={feedbackLoading}
+                    aria-pressed={activeClause.feedbackRating === FeedbackRating.PARTIALLY_HELPFUL}
                     onClick={() => submitFeedback(FeedbackRating.PARTIALLY_HELPFUL)}
-                    className="p-1.5 rounded-lg text-amber-500 hover:bg-amber-50 transition-colors disabled:opacity-50"
+                    className={`p-1.5 rounded-lg text-amber-500 transition-colors disabled:opacity-50 ${
+                      activeClause.feedbackRating === FeedbackRating.PARTIALLY_HELPFUL
+                        ? 'bg-amber-100 ring-1 ring-amber-400'
+                        : 'hover:bg-amber-50'
+                    }`}
                     title="Partially helpful"
                   >
                     <Minus className="w-4 h-4" />
@@ -685,8 +701,13 @@ export const ClauseReview: React.FC = () => {
                   <button
                     type="button"
                     disabled={feedbackLoading}
+                    aria-pressed={activeClause.feedbackRating === FeedbackRating.NOT_HELPFUL}
                     onClick={() => submitFeedback(FeedbackRating.NOT_HELPFUL)}
-                    className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 transition-colors disabled:opacity-50"
+                    className={`p-1.5 rounded-lg text-red-500 transition-colors disabled:opacity-50 ${
+                      activeClause.feedbackRating === FeedbackRating.NOT_HELPFUL
+                        ? 'bg-red-100 ring-1 ring-red-400'
+                        : 'hover:bg-red-50'
+                    }`}
                     title="Not helpful"
                   >
                     <ThumbsDown className="w-4 h-4" />
