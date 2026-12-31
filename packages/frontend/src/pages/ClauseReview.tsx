@@ -709,4 +709,3 @@ export const ClauseReview: React.FC = () => {
     </div>
   )
 }
-

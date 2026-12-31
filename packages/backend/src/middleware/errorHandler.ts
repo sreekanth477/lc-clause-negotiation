@@ -1,4 +1,5 @@
 import { ErrorRequestHandler, Request, Response, NextFunction } from 'express';
+import { Prisma } from '@prisma/client';
 import { ZodError } from 'zod';
 
 export const errorHandler: ErrorRequestHandler = (
@@ -19,6 +20,27 @@ export const errorHandler: ErrorRequestHandler = (
       })),
     });
     return;
+  }
+
+  // Prisma known request errors (e.g., unique constraint, record not found)
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2002') {
+      const target = Array.isArray(err.meta?.target) ? err.meta.target.join(', ') : 'unique field';
+      res.status(409).json({
+        error: 'ConflictError',
+        message: `A record with this ${target} already exists`,
+        statusCode: 409,
+      });
+      return;
+    }
+    if (err.code === 'P2025') {
+      res.status(404).json({
+        error: 'NotFoundError',
+        message: 'Requested record was not found',
+        statusCode: 404,
+      });
+      return;
+    }
   }
 
   // Standard errors

@@ -15,4 +15,3 @@ export function requireAnalysisConfiguration(): boolean {
     { statusCode: 503 }
   );
 }
-

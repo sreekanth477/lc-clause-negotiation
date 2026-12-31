@@ -1,14 +1,13 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { PrismaClient } from '@prisma/client';
 import {
   ScrutinyReportContent,
   ScrutinyReportContentSchema,
   RiskLevel,
 } from '@lc-copilot/shared';
+import { prisma } from '../lib/prisma';
 import { requireAnalysisConfiguration } from './agentMode';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const prisma = new PrismaClient();
 
 const SYSTEM_PROMPT = `You are a trade finance documentation specialist. Generate a formal LC Scrutiny Report in professional banking language.
 
@@ -195,4 +194,3 @@ function buildLocalReport(
       : 'No clauses are currently escalated.',
   };
 }
-

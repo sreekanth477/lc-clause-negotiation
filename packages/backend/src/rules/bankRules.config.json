@@ -38,7 +38,6 @@
       "description": "Document requirements must not use vague qualifiers",
       "severity": "MEDIUM",
       "patterns": [
-        "clean",
         "satisfactory",
         "in good order",
         "acceptable",
@@ -52,9 +51,11 @@
       "severity": "HIGH",
       "patterns": [
         "automatically extended",
+        "automatically extends",
         "deemed renewed",
         "unless notified",
         "automatically renewed",
+        "automatically renews",
         "evergreen",
         "auto-renewal"
       ]
@@ -65,14 +66,14 @@
       "description": "LC must not name countries under active OFAC/UN sanctions as loading or discharge ports",
       "severity": "HIGH",
       "patterns": [
-        "Iran",
-        "North Korea",
-        "Syria",
-        "Cuba",
-        "Sudan",
-        "Libya",
-        "Yemen",
-        "Myanmar"
+        "\\bIran\\b",
+        "\\bNorth Korea\\b",
+        "\\bSyria\\b",
+        "\\bCuba\\b",
+        "\\bSudan\\b",
+        "\\bLibya\\b",
+        "\\bYemen\\b",
+        "\\bMyanmar\\b"
       ]
     },
     {
@@ -81,9 +82,9 @@
       "description": "Credit amount tolerances exceeding 10% require credit approval per UCP 600 Article 30",
       "severity": "MEDIUM",
       "patterns": [
-        "tolerance",
-        "approximately",
-        "about"
+        "\\btolerance\\b",
+        "\\bapproximately\\b",
+        "\\babout\\b"
       ]
     }
   ]

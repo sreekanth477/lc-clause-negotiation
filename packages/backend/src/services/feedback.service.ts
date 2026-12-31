@@ -1,7 +1,6 @@
-import { PrismaClient, Feedback } from '@prisma/client';
+import { Feedback } from '@prisma/client';
 import { FeedbackInput, FeedbackSummary } from '@lc-copilot/shared';
-
-const prisma = new PrismaClient();
+import { prisma } from '../lib/prisma';
 
 export async function submitFeedback(
   clauseId: string,

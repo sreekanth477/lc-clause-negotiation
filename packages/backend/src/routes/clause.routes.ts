@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth.middleware';
 import { logAuditEvent, AuditEventType } from '../middleware/audit.middleware';
 import { submitFeedback } from '../services/feedback.service';
@@ -7,7 +7,6 @@ import { assertSessionAccess } from '../services/lcSession.service';
 import { OfficerDecisionSchema, EscalationSchema, FeedbackSchema } from '@lc-copilot/shared';
 
 const router = Router();
-const prisma = new PrismaClient();
 router.use(authenticate);
 
 /**
@@ -73,21 +72,33 @@ router.post('/:id/escalate', async (req: Request, res: Response, next: NextFunct
     const clauseId = req.params.id;
     await loadClauseWithAccess(clauseId, req.user!.userId, req.user!.role);
 
-    const clause = await prisma.clause.update({
-      where: { id: clauseId },
-      data: { isEscalated: true, escalationNote: input.escalationNote },
-    });
+    const clause = await prisma.$transaction(async (tx) => {
+      const updated = await tx.clause.update({
+        where: { id: clauseId },
+        data: { isEscalated: true, escalationNote: input.escalationNote },
+      });
 
-    // Check if any clause in session is escalated — update session status
-    const escalatedCount = await prisma.clause.count({
-      where: { sessionId: clause.sessionId, isEscalated: true },
-    });
-    if (escalatedCount > 0) {
-      await prisma.lCSession.update({
-        where: { id: clause.sessionId },
+      await tx.officerDecision.upsert({
+        where: { clauseId },
+        create: {
+          clauseId,
+          decision: 'ESCALATED',
+          decisionNote: input.escalationNote,
+        },
+        update: {
+          decision: 'ESCALATED',
+          decisionNote: input.escalationNote,
+          decidedAt: new Date(),
+        },
+      });
+
+      await tx.lCSession.update({
+        where: { id: updated.sessionId },
         data: { status: 'ESCALATED' },
       });
-    }
+
+      return updated;
+    });
 
     await logAuditEvent(clause.sessionId, req.user!.userId, AuditEventType.ESCALATION_RAISED, {
       clauseId,

@@ -70,4 +70,3 @@ export const ClauseComparison: React.FC<ClauseComparisonProps> = ({
     </div>
   )
 }
-

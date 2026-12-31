@@ -1,15 +1,14 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { PrismaClient } from '@prisma/client';
 import {
   ClauseType,
   ClauseParserInput,
   ClauseParserOutput,
   ClauseParserOutputSchema,
 } from '@lc-copilot/shared';
+import { prisma } from '../lib/prisma';
 import { requireAnalysisConfiguration } from './agentMode';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const prisma = new PrismaClient();
 
 const SYSTEM_PROMPT = `You are a trade finance expert specialising in Letters of Credit under UCP 600. Your task is to segment raw LC text into discrete, typed clauses.
 
@@ -96,16 +95,16 @@ export async function parseLC(input: ClauseParserInput): Promise<ClauseParserOut
 
 function parseLCWithLocalRules(rawText: string): ClauseParserOutput {
   const headings: Array<{ type: ClauseType; pattern: RegExp }> = [
-    { type: ClauseType.CREDIT_AMOUNT, pattern: /^(?:CREDIT AMOUNT|AMOUNT)\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.AVAILABILITY_TERMS, pattern: /^AVAILABILITY(?: TERMS)?\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.EXPIRY_DATE, pattern: /^EXPIRY(?: DATE)?\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.SHIPMENT_TERMS, pattern: /^SHIPMENT(?: TERMS)?\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.DOCUMENT_REQUIREMENTS, pattern: /^DOCUMENTS? (?:REQUIRED|REQUIREMENTS)\s*[:\-]?\s*(.*)$/i },
-    { type: ClauseType.PAYMENT_TERMS, pattern: /^PAYMENT(?: TERMS)?\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.REIMBURSEMENT, pattern: /^REIMBURSEMENT(?: TERMS)?\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.CONFIRMATION, pattern: /^CONFIRMATION(?: INSTRUCTIONS)?\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.SPECIAL_CONDITIONS, pattern: /^SPECIAL CONDITIONS?\s*[:\-]\s*(.*)$/i },
-    { type: ClauseType.GOVERNING_LAW, pattern: /^(?:GOVERNING LAW|RULES APPLICABLE)\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.CREDIT_AMOUNT, pattern: /^(?::32B:|CREDIT AMOUNT|AMOUNT)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.AVAILABILITY_TERMS, pattern: /^(?::41[AD]:|AVAILABILITY(?: TERMS)?)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.EXPIRY_DATE, pattern: /^(?::31D:|EXPIRY(?: DATE)?)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.SHIPMENT_TERMS, pattern: /^(?::44[CDEF]:|SHIPMENT(?: TERMS)?)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.DOCUMENT_REQUIREMENTS, pattern: /^(?::46A:|DOCUMENTS? (?:REQUIRED|REQUIREMENTS))\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.PAYMENT_TERMS, pattern: /^(?::42[CDMP]:|:48:|PAYMENT(?: TERMS)?|PERIOD FOR PRESENTATION)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.REIMBURSEMENT, pattern: /^(?::53[AD]:|:78:|REIMBURSEMENT(?: TERMS)?)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.CONFIRMATION, pattern: /^(?::49:|CONFIRMATION(?: INSTRUCTIONS)?)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.SPECIAL_CONDITIONS, pattern: /^(?::47A:|ADDITIONAL CONDITIONS?|SPECIAL CONDITIONS?)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.GOVERNING_LAW, pattern: /^(?::40E:|GOVERNING LAW|RULES APPLICABLE|APPLICABLE RULES)\s*[:\-]?\s*(.*)$/i },
   ];
 
   const parsed: ClauseParserOutput = [];
@@ -118,22 +117,22 @@ function parseLCWithLocalRules(rawText: string): ClauseParserOutput {
   };
 
   for (const line of rawText.replace(/\r/g, '').split('\n')) {
-    const heading = headings.find(({ pattern }) => pattern.test(line.trim()));
+    const trimmed = line.trim();
+    const heading = headings.find(({ pattern }) => pattern.test(trimmed));
     if (heading) {
       flush();
-      const match = line.trim().match(heading.pattern)!;
+      const match = trimmed.match(heading.pattern)!;
       current = { type: heading.type, lines: match[1]?.trim() ? [match[1].trim()] : [] };
       continue;
     }
 
-    // A non-clause label (for example APPLICANT or BENEFICIARY) ends the
-    // current field without being treated as a clause itself.
-    if (/^[A-Z][A-Z0-9 /()'&.-]{1,48}\s*:/i.test(line.trim())) {
+    // A non-clause SWIFT tag (e.g. :20:, :40A:, :50:, :59:) or metadata label ends the current field
+    if (/^:[0-9]{2}[A-Z]?:/.test(trimmed) || /^[A-Z][A-Z0-9 /()'&.-]{1,48}\s*:/i.test(trimmed)) {
       flush();
       continue;
     }
 
-    if (current && line.trim()) current.lines.push(line.trim());
+    if (current && trimmed) current.lines.push(trimmed);
   }
   flush();
 
@@ -143,4 +142,3 @@ function parseLCWithLocalRules(rawText: string): ClauseParserOutput {
 
   return ClauseParserOutputSchema.parse(parsed);
 }
-

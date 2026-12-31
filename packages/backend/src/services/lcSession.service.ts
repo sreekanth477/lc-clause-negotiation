@@ -1,4 +1,4 @@
-import { PrismaClient, SessionStatus, LCType } from '@prisma/client';
+import { SessionStatus, LCType } from '@prisma/client';
 import { Response } from 'express';
 import {
   CreateLCSessionInput,
@@ -6,12 +6,11 @@ import {
   ParsedClause,
   RiskLevel,
 } from '@lc-copilot/shared';
+import { prisma } from '../lib/prisma';
 import { parseLC } from '../agents/clauseParser.agent';
 import { analyseClause } from '../agents/riskAnalyser.agent';
 import { generateAlternatives } from '../agents/wordingGenerator.agent';
 import { logAuditEvent, AuditEventType } from '../middleware/audit.middleware';
-
-const prisma = new PrismaClient();
 
 function generateReferenceNumber(): string {
   const ts = Date.now();
@@ -249,7 +248,14 @@ export async function analyseSessionClauses(
     return;
   }
 
+  let clientDisconnected = false;
+  res.on('close', () => {
+    clientDisconnected = true;
+  });
+
   for (const clause of clauses) {
+    if (clientDisconnected) break;
+
     try {
       const clauseInput = {
         id: clause.id,
@@ -266,37 +272,40 @@ export async function analyseSessionClauses(
         bankRules: [],
       });
 
+      if (clientDisconnected) break;
+
       // Generate alternative wordings
       const alternatives = await generateAlternatives({
         clause: clauseInput,
         riskAnalysis: analysis,
       });
 
-      // Persist results to DB
-      await prisma.clause.update({
-        where: { id: clause.id },
-        data: {
-          riskLevel: analysis.riskLevel as import('@prisma/client').RiskLevel,
-          isSoftClause: analysis.isSoftClause,
-          confidenceScore: analysis.confidenceScore,
-          riskFindings: analysis.findings as object[],
-          ucpArticles: analysis.ucpArticles,
-          bankRulesHit: analysis.bankRulesHit,
-        },
-      });
-
-      // Store alternatives
-      if (alternatives.length > 0) {
-        await prisma.alternative.deleteMany({ where: { clauseId: clause.id } });
-        await prisma.alternative.createMany({
-          data: alternatives.map((alt) => ({
-            clauseId: clause.id,
-            wording: alt.wording,
-            rationale: alt.rationale,
-            ucpBasis: alt.ucpBasis,
-          })),
+      // Persist results and replace any prior alternatives (including clearing stale ones)
+      await prisma.$transaction(async (tx) => {
+        await tx.clause.update({
+          where: { id: clause.id },
+          data: {
+            riskLevel: analysis.riskLevel as import('@prisma/client').RiskLevel,
+            isSoftClause: analysis.isSoftClause,
+            confidenceScore: analysis.confidenceScore,
+            riskFindings: analysis.findings as object[],
+            ucpArticles: analysis.ucpArticles,
+            bankRulesHit: analysis.bankRulesHit,
+          },
         });
-      }
+
+        await tx.alternative.deleteMany({ where: { clauseId: clause.id } });
+        if (alternatives.length > 0) {
+          await tx.alternative.createMany({
+            data: alternatives.map((alt) => ({
+              clauseId: clause.id,
+              wording: alt.wording,
+              rationale: alt.rationale,
+              ucpBasis: alt.ucpBasis,
+            })),
+          });
+        }
+      });
 
       await logAuditEvent(sessionId, officerId, AuditEventType.CLAUSE_ANALYSED, {
         clauseId: clause.id,
@@ -305,6 +314,8 @@ export async function analyseSessionClauses(
         confidenceScore: analysis.confidenceScore,
         alternativesGenerated: alternatives.length,
       });
+
+      if (clientDisconnected) break;
 
       // Emit SSE event
       const event = {
@@ -320,17 +331,20 @@ export async function analyseSessionClauses(
     } catch (error) {
       const err = error as Error;
       console.error(`Error analysing clause ${clause.id}:`, err.message);
-      res.write(
-        `data: ${JSON.stringify({
-          clauseId: clause.id,
-          clauseIndex: clause.clauseIndex,
-          error: err.message,
-        })}\n\n`
-      );
+      if (!clientDisconnected) {
+        res.write(
+          `data: ${JSON.stringify({
+            clauseId: clause.id,
+            clauseIndex: clause.clauseIndex,
+            error: err.message,
+          })}\n\n`
+        );
+      }
     }
   }
 
-  res.write(`data: ${JSON.stringify({ type: 'COMPLETE' })}\n\n`);
-  res.end();
+  if (!clientDisconnected) {
+    res.write(`data: ${JSON.stringify({ type: 'COMPLETE' })}\n\n`);
+    res.end();
+  }
 }
-

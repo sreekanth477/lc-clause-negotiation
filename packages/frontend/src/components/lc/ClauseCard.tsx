@@ -72,4 +72,3 @@ export const ClauseCard: React.FC<ClauseCardProps> = ({ clause, isActive, onClic
     </button>
   )
 }
-

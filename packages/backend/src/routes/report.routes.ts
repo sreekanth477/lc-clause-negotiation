@@ -1,12 +1,19 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
+import { z } from 'zod';
+import { prisma } from '../lib/prisma';
 import { authenticate, requireRole } from '../middleware/auth.middleware';
 import { logAuditEvent, AuditEventType } from '../middleware/audit.middleware';
 import { getFeedbackSummary } from '../services/feedback.service';
-import { UserRole } from '@lc-copilot/shared';
+import { UserRole, DecisionTypeSchema } from '@lc-copilot/shared';
+
+const ResolveEscalationSchema = z.object({
+  resolution: z.string().trim().min(1, 'Resolution is required'),
+  notes: z.string().trim().default(''),
+  decision: DecisionTypeSchema.optional(),
+  finalText: z.string().optional(),
+});
 
 const router = Router();
-const prisma = new PrismaClient();
 router.use(authenticate);
 router.use(requireRole(UserRole.COMPLIANCE_OFFICER, UserRole.ADMIN));
 
@@ -88,35 +95,60 @@ router.get('/dashboard', async (req: Request, res: Response, next: NextFunction)
 // POST /api/compliance/escalations/:id/resolve
 router.post('/escalations/:id/resolve', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { resolution, notes } = req.body as { resolution: string; notes: string };
+    const input = ResolveEscalationSchema.parse(req.body);
     const clauseId = req.params.id;
+    const decisionNote = input.notes
+      ? `COMPLIANCE RESOLUTION: ${input.resolution}. Notes: ${input.notes}`
+      : `COMPLIANCE RESOLUTION: ${input.resolution}.`;
+    const resolvedDecision = input.decision ?? 'ACCEPTED_ORIGINAL';
 
-    const clause = await prisma.clause.update({
-      where: { id: clauseId },
-      data: { isEscalated: false },
-    });
+    const { clause, sessionStatus } = await prisma.$transaction(async (tx) => {
+      const updatedClause = await tx.clause.update({
+        where: { id: clauseId },
+        data: { isEscalated: false },
+      });
 
-    // Record resolution as officer decision
-    await prisma.officerDecision.upsert({
-      where: { clauseId },
-      create: {
-        clauseId,
-        decision: 'ACCEPTED_ORIGINAL',
-        decisionNote: `COMPLIANCE RESOLUTION: ${resolution}. Notes: ${notes}`,
-      },
-      update: {
-        decisionNote: `COMPLIANCE RESOLUTION: ${resolution}. Notes: ${notes}`,
-        decidedAt: new Date(),
-      },
+      await tx.officerDecision.upsert({
+        where: { clauseId },
+        create: {
+          clauseId,
+          decision: resolvedDecision,
+          finalText: input.finalText,
+          decisionNote,
+        },
+        update: {
+          decision: resolvedDecision,
+          finalText: input.finalText,
+          decisionNote,
+          decidedAt: new Date(),
+        },
+      });
+
+      const remainingEscalations = await tx.clause.count({
+        where: { sessionId: updatedClause.sessionId, isEscalated: true },
+      });
+
+      let nextStatus: string | undefined;
+      if (remainingEscalations === 0) {
+        const updatedSession = await tx.lCSession.updateMany({
+          where: { id: updatedClause.sessionId, status: 'ESCALATED' },
+          data: { status: 'IN_REVIEW' },
+        });
+        if (updatedSession.count > 0) nextStatus = 'IN_REVIEW';
+      }
+
+      return { clause: updatedClause, sessionStatus: nextStatus };
     });
 
     await logAuditEvent(clause.sessionId, req.user!.userId, AuditEventType.ESCALATION_RESOLVED, {
       clauseId,
-      resolution,
-      notes,
+      resolution: input.resolution,
+      notes: input.notes,
+      decision: resolvedDecision,
+      ...(sessionStatus ? { sessionStatus } : {}),
     });
 
-    res.json({ message: 'Escalation resolved', clauseId });
+    res.json({ message: 'Escalation resolved', clauseId, ...(sessionStatus ? { sessionStatus } : {}) });
   } catch (error) {
     next(error);
   }

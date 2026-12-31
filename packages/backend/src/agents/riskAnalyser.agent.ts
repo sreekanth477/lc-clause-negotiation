@@ -1,17 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { PrismaClient } from '@prisma/client';
 import {
   RiskAnalyserInput,
   RiskAnalysisResult,
   RiskAnalysisResultSchema,
   RiskLevel,
 } from '@lc-copilot/shared';
+import { prisma } from '../lib/prisma';
 import { searchSimilarChunks } from '../rag/vectorStore.service';
 import { checkBankRules, formatRulesForPrompt } from '../rules/bankRules.engine';
 import { requireAnalysisConfiguration } from './agentMode';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const prisma = new PrismaClient();
 
 function buildSystemPrompt(ucpContext: string[], bankRulesText: string[]): string {
   const ucpSection =
@@ -178,15 +177,21 @@ export async function analyseClause(input: RiskAnalyserInput): Promise<RiskAnaly
 function analyseWithLocalRules(clauseType: string, text: string): RiskAnalysisResult {
   const ruleHits = checkBankRules(text);
   const lowerText = text.toLowerCase();
-  const evergreen = /automatically (?:extended|renewed)|deemed renewed|evergreen|auto[- ]renewal/.test(lowerText);
-  const shortPresentation = /within\s+(?:[1-9]|1\d|20)\s+(?:calendar\s+)?days?/.test(lowerText);
+  const evergreen = ruleHits.some((hit) => hit.ruleId === 'RULE_004') ||
+    /automatically (?:extend(?:s|ed)?|renew(?:s|ed)?)|deemed renewed|evergreen|auto[- ]renewal/.test(lowerText);
+  const shortPresentation = ruleHits.some((hit) => hit.ruleId === 'RULE_002') ||
+    /within\s+(?:[1-9]|1\d|20)\s+(?:calendar\s+)?days?/.test(lowerText);
   const softClause = ruleHits.some((hit) => hit.ruleId === 'RULE_001') ||
     /(?:acceptable to|subject to approval by|at the sole discretion of)\s+(?:the )?applicant|buyer'?s approval/.test(lowerText);
-  const tolerance = /approximately|\babout\b|tolerance/.test(lowerText);
+  const sanctionsHit = ruleHits.find((hit) => hit.ruleId === 'RULE_005');
+  const otherHighRules = ruleHits.filter(
+    (hit) => hit.severity === 'HIGH' && !['RULE_001', 'RULE_002', 'RULE_004', 'RULE_005'].includes(hit.ruleId)
+  );
+  const tolerance = /\b(?:approximately|about|tolerance)\b/.test(lowerText);
   const vagueDocument = clauseType === 'DOCUMENT_REQUIREMENTS' &&
     /satisfactory|acceptable|to the satisfaction of|in good order/.test(lowerText);
 
-  const highRisk = softClause || evergreen || shortPresentation;
+  const highRisk = softClause || evergreen || shortPresentation || Boolean(sanctionsHit) || otherHighRules.length > 0;
   const mediumRisk = !highRisk && (tolerance || vagueDocument || ruleHits.some((hit) => hit.severity === 'MEDIUM'));
   const riskLevel = highRisk ? RiskLevel.HIGH : mediumRisk ? RiskLevel.MEDIUM : RiskLevel.COMPLIANT;
   const findings: RiskAnalysisResult['findings'] = [];
@@ -196,6 +201,18 @@ function analyseWithLocalRules(clauseType: string, text: string): RiskAnalysisRe
     severity: 'HIGH',
     explanation: 'The wording appears to make document acceptance depend on applicant or buyer approval. This local demo rule flags it for manual review.',
   });
+  if (sanctionsHit) findings.push({
+    issue: 'Sanctioned jurisdiction reference detected',
+    severity: 'HIGH',
+    explanation: `${sanctionsHit.description} Matched policy rule ${sanctionsHit.ruleId}; mandatory trade compliance review required.`,
+  });
+  for (const hit of otherHighRules) {
+    findings.push({
+      issue: hit.ruleName,
+      severity: 'HIGH',
+      explanation: hit.description,
+    });
+  }
   if (evergreen) findings.push({
     issue: 'Automatic renewal wording detected',
     severity: 'HIGH',
@@ -235,4 +252,3 @@ function analyseWithLocalRules(clauseType: string, text: string): RiskAnalysisRe
     bankRulesHit: ruleHits.map((hit) => hit.ruleId),
   });
 }
-

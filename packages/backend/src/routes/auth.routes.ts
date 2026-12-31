@@ -1,12 +1,11 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { prisma } from '../lib/prisma';
 import { authenticate, generateToken } from '../middleware/auth.middleware';
 import { UserRole } from '@lc-copilot/shared';
 
 const router = Router();
-const prisma = new PrismaClient();
 
 const LoginSchema = z.object({
   email: z.string().email(),

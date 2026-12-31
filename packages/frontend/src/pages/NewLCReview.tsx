@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CheckCircle, Loader2, AlertCircle } from 'lucide-react'
+import { CheckCircle, Loader2, AlertCircle, Sparkles } from 'lucide-react'
 import { LCType } from '@lc-copilot/shared'
 import { LCUploader } from '../components/lc/LCUploader'
 import { api } from '../api/client'
@@ -16,6 +16,28 @@ const LC_TYPE_OPTIONS = Object.values(LCType).map((v) => ({
   value: v,
   label: v.replace(/_/g, ' '),
 }))
+
+const SWIFT_MT700_SAMPLE = {
+  applicantName: 'Meridian Industrial Trading FZE',
+  lcType: LCType.USANCE,
+  rawText: `:40A: IRREVOCABLE
+:20: MT700-SAMPLE-DRAFT
+:40E: UCP LATEST VERSION
+:31D: 261231 LONDON
+:50: MERIDIAN INDUSTRIAL TRADING FZE, JEBEL ALI, DUBAI, UAE
+:59: HANSEN PRECISION TURBINES GMBH, HAMBURG, GERMANY
+:32B: USD 1,450,000.00 approximately (tolerance plus/minus 15 percent).
+:41D: AVAILABLE WITH ANY BANK BY DEFERRED PAYMENT AT 90 DAYS FROM BILL OF LADING DATE.
+:44E: PORT OF LOADING: HAMBURG, GERMANY
+:44F: PORT OF DISCHARGE: JEBEL ALI, UAE. LATEST SHIPMENT DATE 30 NOVEMBER 2026.
+:46A:
+1. Signed commercial invoice in triplicate.
+2. Full set of Clean on Board Ocean Bills of Lading made out to order of Issuing Bank, marked freight prepaid.
+3. Pre-shipment inspection certificate acceptable to applicant confirming satisfactory condition of goods.
+:48: Documents must be presented within 10 days after date of shipment.
+:49: WITHOUT
+:47A: All bank charges outside the issuing bank are for beneficiary account. This credit shall be automatically renewed for successive 90-day periods unless notified by the issuing bank.`,
+}
 
 export const NewLCReview: React.FC = () => {
   const navigate = useNavigate()
@@ -90,13 +112,33 @@ export const NewLCReview: React.FC = () => {
     }
   }
 
+  const loadSwiftSample = () => {
+    setApplicantName(SWIFT_MT700_SAMPLE.applicantName)
+    setReferenceNumber('')
+    setLcType(SWIFT_MT700_SAMPLE.lcType)
+    setLcText(SWIFT_MT700_SAMPLE.rawText)
+    setError(null)
+  }
+
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-800">New LC Review</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Submit an LC for AI-powered clause analysis
-        </p>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-800">New LC Review</h1>
+          <p className="text-sm text-gray-500 mt-1">
+            Submit an LC for AI-powered clause analysis
+          </p>
+        </div>
+        {!submitting && (
+          <button
+            type="button"
+            onClick={loadSwiftSample}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1e3a5f] bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-2 rounded-lg transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Load SWIFT MT700 Sample
+          </button>
+        )}
       </div>
 
       {!submitting ? (

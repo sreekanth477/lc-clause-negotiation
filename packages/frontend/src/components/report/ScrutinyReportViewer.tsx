@@ -151,4 +151,3 @@ export const ScrutinyReportViewer: React.FC<ScrutinyReportViewerProps> = ({ repo
     </div>
   )
 }
-

@@ -187,6 +187,17 @@ export const api = {
   },
 
   lc: {
+    async extractFileText(
+      file: File
+    ): Promise<{ filename: string; fileType: 'txt' | 'docx' | 'pdf'; text: string }> {
+      const formData = new FormData()
+      formData.append('file', file)
+      const { data } = await httpClient.post('/lc/sessions/extract-text', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      return data
+    },
+
     async createSession(
       payload: CreateLCSessionInput
     ): Promise<{ sessionId: string; referenceNumber: string }> {
@@ -296,4 +307,3 @@ export const api = {
     },
   },
 }
-

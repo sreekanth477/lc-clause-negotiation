@@ -1,4 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
 import { authenticate } from '../middleware/auth.middleware';
 import { logAuditEvent, AuditEventType } from '../middleware/audit.middleware';
 import {
@@ -12,10 +14,45 @@ import {
 } from '../services/lcSession.service';
 import { generateReport } from '../agents/reportGenerator.agent';
 import { exportToPDF, exportToDOCX } from '../services/export.service';
+import { extractDocumentText } from '../services/documentExtractor.service';
 import { CreateLCSessionSchema, SessionStatusSchema } from '@lc-copilot/shared';
+
+const ListSessionsQuerySchema = z.object({
+  status: z.preprocess((v) => (v === '' ? undefined : v), SessionStatusSchema.optional()),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+const maxFileSizeMb = Number(process.env.MAX_FILE_SIZE_MB ?? 10);
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: maxFileSizeMb * 1024 * 1024 },
+});
 
 const router = Router();
 router.use(authenticate);
+
+// POST /api/lc/sessions/extract-text
+router.post(
+  '/extract-text',
+  upload.single('file'),
+  async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      if (!req.file) {
+        res.status(400).json({ error: 'ValidationError', message: 'No file uploaded' });
+        return;
+      }
+      const extracted = extractDocumentText(req.file.buffer, req.file.originalname, req.file.mimetype);
+      res.json({
+        filename: req.file.originalname,
+        fileType: extracted.fileType,
+        text: extracted.text,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
 
 // POST /api/lc/sessions
 router.post('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -31,13 +68,13 @@ router.post('/', async (req: Request, res: Response, next: NextFunction): Promis
 // GET /api/lc/sessions
 router.get('/', async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const { status, page, limit } = req.query;
+    const query = ListSessionsQuerySchema.parse(req.query);
     const result = await getSessions(
       req.user!.userId,
       req.user!.role,
-      status as string | undefined,
-      page ? parseInt(page as string) : 1,
-      limit ? parseInt(limit as string) : 20
+      query.status,
+      query.page,
+      query.limit
     );
     res.json(result);
   } catch (error) {

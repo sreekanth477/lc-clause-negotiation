@@ -1,4 +1,3 @@
-import { PrismaClient } from '@prisma/client';
 import {
   Document,
   Packer,
@@ -14,8 +13,7 @@ import {
 } from 'docx';
 import { existsSync } from 'fs';
 import path from 'path';
-
-const prisma = new PrismaClient();
+import { prisma } from '../lib/prisma';
 
 /**
  * Escape HTML special characters to prevent injection when user-controlled
@@ -386,4 +384,3 @@ export async function exportToDOCX(sessionId: string): Promise<Buffer> {
 
   return Packer.toBuffer(doc);
 }
-

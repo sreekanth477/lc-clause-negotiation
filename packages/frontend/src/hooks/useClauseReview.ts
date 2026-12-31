@@ -123,4 +123,3 @@ export function useClauseReview(sessionId: string): UseClauseReviewResult {
 
   return { startAnalysis, isAnalysing, progress: useLCStore((state) => state.analysisProgress) }
 }
-

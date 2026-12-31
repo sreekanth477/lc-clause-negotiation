@@ -1,15 +1,14 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { PrismaClient } from '@prisma/client';
 import {
   WordingGeneratorInput,
   WordingGeneratorOutput,
   WordingGeneratorOutputSchema,
   RiskLevel,
 } from '@lc-copilot/shared';
+import { prisma } from '../lib/prisma';
 import { requireAnalysisConfiguration } from './agentMode';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-const prisma = new PrismaClient();
 
 const SYSTEM_PROMPT = `You are a senior LC drafting specialist with deep knowledge of ICC model LC forms, UCP 600, and international trade finance best practice.
 
@@ -137,4 +136,3 @@ Please propose 1-2 bank-safe, ICC-aligned alternative clause wordings.`;
 
   return validation.data;
 }
-

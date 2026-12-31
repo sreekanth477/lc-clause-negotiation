@@ -1,21 +1,12 @@
-import * as fs from 'fs';
-import * as path from 'path';
 import { BankRule, BankRuleHit } from '@lc-copilot/shared';
+import bankRulesConfig from './bankRules.config.json';
 
 interface BankRulesConfig {
   rules: BankRule[];
 }
 
-let cachedRules: BankRule[] | null = null;
-
 function loadRules(): BankRule[] {
-  if (cachedRules) return cachedRules;
-
-  const configPath = path.join(__dirname, 'bankRules.config.json');
-  const raw = fs.readFileSync(configPath, 'utf-8');
-  const config: BankRulesConfig = JSON.parse(raw);
-  cachedRules = config.rules;
-  return cachedRules;
+  return (bankRulesConfig as BankRulesConfig).rules;
 }
 
 export function checkBankRules(clauseText: string): BankRuleHit[] {

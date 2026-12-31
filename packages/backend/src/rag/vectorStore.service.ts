@@ -1,7 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { prisma } from '../lib/prisma';
 import { generateEmbedding } from './embeddings.service';
-
-const prisma = new PrismaClient();
 
 export interface KnowledgeChunk {
   id: string;
