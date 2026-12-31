@@ -5,6 +5,7 @@ import {
   ScrutinyReportContentSchema,
   RiskLevel,
 } from '@lc-copilot/shared';
+import { requireAnalysisConfiguration } from './agentMode';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const prisma = new PrismaClient();
@@ -57,6 +58,10 @@ export async function generateReport(
     COMPLIANT: clauses.filter((c) => c.riskLevel === RiskLevel.COMPLIANT).length,
   };
 
+  if (requireAnalysisConfiguration()) {
+    return buildLocalReport(session, clauses, riskCounts);
+  }
+
   const sessionSummary = `LC Reference: ${session.referenceNumber}
 Applicant: ${session.applicantName}
 LC Type: ${session.lcType}
@@ -99,6 +104,10 @@ ${clauseResults}`;
     });
   } catch (error) {
     const err = error as Error;
+    if (process.env.DEMO_MODE === 'true' && process.env.NODE_ENV !== 'production') {
+      console.warn('reportGenerator: AI provider unavailable; returning local demo report.');
+      return buildLocalReport(session, clauses, riskCounts);
+    }
     throw new Error(`Claude API call failed in reportGenerator: ${err.message}`);
   }
 
@@ -141,26 +150,7 @@ ${clauseResults}`;
   } catch {
     console.error('reportGenerator: Failed to parse JSON:', jsonText.slice(0, 500));
     // Return structured fallback
-    return {
-      executiveSummary: `LC Scrutiny Report for ${session.referenceNumber}. Total clauses analysed: ${clauses.length}. Risk summary: ${riskCounts.HIGH} HIGH, ${riskCounts.MEDIUM} MEDIUM, ${riskCounts.LOW} LOW, ${riskCounts.COMPLIANT} COMPLIANT.`,
-      riskCounts,
-      keyRiskFindings: clauses
-        .filter((c) => c.riskLevel === RiskLevel.HIGH)
-        .slice(0, 3)
-        .map(
-          (c) =>
-            `Clause ${c.clauseIndex} (${c.clauseType}): ${c.isSoftClause ? 'Soft clause detected. ' : ''}Requires amendment before LC can be accepted.`
-        ),
-      recommendedActions: [
-        'Review and amend all HIGH risk clauses before submission.',
-        'Seek legal counsel for any escalated clauses.',
-        'Obtain compliance officer sign-off before issuing LC.',
-      ],
-      complianceNotes:
-        clauses.filter((c) => c.isEscalated).length > 0
-          ? `${clauses.filter((c) => c.isEscalated).length} clause(s) have been escalated for compliance review.`
-          : 'No compliance escalations.',
-    };
+    return buildLocalReport(session, clauses, riskCounts);
   }
 
   // Inject computed riskCounts to ensure accuracy
@@ -176,3 +166,33 @@ ${clauseResults}`;
 
   return validation.data;
 }
+
+function buildLocalReport(
+  session: { referenceNumber: string; applicantName: string },
+  clauses: ClauseWithDecision[],
+  riskCounts: ScrutinyReportContent['riskCounts']
+): ScrutinyReportContent {
+  const escalatedCount = clauses.filter((clause) => clause.isEscalated).length;
+  const highRiskClauses = clauses.filter((clause) => clause.riskLevel === RiskLevel.HIGH);
+
+  return {
+    executiveSummary: `Local demo scrutiny report for ${session.referenceNumber} (${session.applicantName}). ${clauses.length} clauses reviewed: ${riskCounts.HIGH} HIGH, ${riskCounts.MEDIUM} MEDIUM, ${riskCounts.LOW} LOW, and ${riskCounts.COMPLIANT} COMPLIANT.`,
+    riskCounts,
+    keyRiskFindings: highRiskClauses.slice(0, 3).map((clause) => {
+      const findings = Array.isArray(clause.riskFindings)
+        ? (clause.riskFindings as Array<{ issue?: string }>).map((finding) => finding.issue).filter(Boolean)
+        : [];
+      const detail = findings.length ? ` ${findings.join('; ')}` : '';
+      return `Clause ${clause.clauseIndex} (${clause.clauseType}) is HIGH risk.${clause.isSoftClause ? ' Soft clause detected.' : ''}${detail}`;
+    }),
+    recommendedActions: [
+      'Review and amend all HIGH risk clauses before issuing the credit.',
+      'Confirm the final wording against the applicable UCP 600 terms and bank policy.',
+      'Obtain compliance officer sign-off for any escalated clauses.',
+    ],
+    complianceNotes: escalatedCount
+      ? `${escalatedCount} clause(s) are escalated for compliance review.`
+      : 'No clauses are currently escalated.',
+  };
+}
+

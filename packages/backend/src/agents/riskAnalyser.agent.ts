@@ -8,6 +8,7 @@ import {
 } from '@lc-copilot/shared';
 import { searchSimilarChunks } from '../rag/vectorStore.service';
 import { checkBankRules, formatRulesForPrompt } from '../rules/bankRules.engine';
+import { requireAnalysisConfiguration } from './agentMode';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const prisma = new PrismaClient();
@@ -56,6 +57,10 @@ Return ONLY valid JSON — no preamble, no markdown fences:
 }
 
 export async function analyseClause(input: RiskAnalyserInput): Promise<RiskAnalysisResult> {
+  if (requireAnalysisConfiguration()) {
+    return analyseWithLocalRules(input.clause.clauseType, input.clause.text);
+  }
+
   const startTime = Date.now();
 
   // Step 1: Retrieve semantically similar UCP/ISBP context
@@ -169,3 +174,65 @@ export async function analyseClause(input: RiskAnalyserInput): Promise<RiskAnaly
 
   return result;
 }
+
+function analyseWithLocalRules(clauseType: string, text: string): RiskAnalysisResult {
+  const ruleHits = checkBankRules(text);
+  const lowerText = text.toLowerCase();
+  const evergreen = /automatically (?:extended|renewed)|deemed renewed|evergreen|auto[- ]renewal/.test(lowerText);
+  const shortPresentation = /within\s+(?:[1-9]|1\d|20)\s+(?:calendar\s+)?days?/.test(lowerText);
+  const softClause = ruleHits.some((hit) => hit.ruleId === 'RULE_001') ||
+    /(?:acceptable to|subject to approval by|at the sole discretion of)\s+(?:the )?applicant|buyer'?s approval/.test(lowerText);
+  const tolerance = /approximately|\babout\b|tolerance/.test(lowerText);
+  const vagueDocument = clauseType === 'DOCUMENT_REQUIREMENTS' &&
+    /satisfactory|acceptable|to the satisfaction of|in good order/.test(lowerText);
+
+  const highRisk = softClause || evergreen || shortPresentation;
+  const mediumRisk = !highRisk && (tolerance || vagueDocument || ruleHits.some((hit) => hit.severity === 'MEDIUM'));
+  const riskLevel = highRisk ? RiskLevel.HIGH : mediumRisk ? RiskLevel.MEDIUM : RiskLevel.COMPLIANT;
+  const findings: RiskAnalysisResult['findings'] = [];
+
+  if (softClause) findings.push({
+    issue: 'Applicant-controlled approval condition',
+    severity: 'HIGH',
+    explanation: 'The wording appears to make document acceptance depend on applicant or buyer approval. This local demo rule flags it for manual review.',
+  });
+  if (evergreen) findings.push({
+    issue: 'Automatic renewal wording detected',
+    severity: 'HIGH',
+    explanation: 'Automatic extension or renewal wording may create an open-ended obligation. Confirm that any renewal terms have explicit bank approval.',
+  });
+  if (shortPresentation) findings.push({
+    issue: 'Short presentation period detected',
+    severity: 'HIGH',
+    explanation: 'The text specifies fewer than 21 days. Review the presentation period against the applicable UCP 600 terms.',
+  });
+  if (tolerance) findings.push({
+    issue: 'Approximate amount or quantity wording',
+    severity: 'MEDIUM',
+    explanation: 'Words such as “approximately” can invoke tolerance rules. State the permitted tolerance explicitly.',
+  });
+  if (vagueDocument) findings.push({
+    issue: 'Subjective document standard',
+    severity: 'MEDIUM',
+    explanation: 'Terms such as “satisfactory” or “acceptable” may be difficult to verify from the face of documents.',
+  });
+
+  const ucpArticles = new Set<string>();
+  if (softClause) {
+    ucpArticles.add('Article 4 – Credits vs. Contracts');
+    ucpArticles.add('Article 5 – Documents vs. Goods, Services or Performance');
+  }
+  if (shortPresentation) ucpArticles.add('Article 14 – Standard for Examination of Documents');
+  if (tolerance) ucpArticles.add('Article 30 – Tolerance in Credit Amount, Quantity and Unit Prices');
+  if (evergreen) ucpArticles.add('Article 29 – Extension of Expiry Date or Last Day for Presentation');
+
+  return RiskAnalysisResultSchema.parse({
+    riskLevel,
+    isSoftClause: softClause,
+    confidenceScore: 0.68,
+    findings,
+    ucpArticles: [...ucpArticles],
+    bankRulesHit: ruleHits.map((hit) => hit.ruleId),
+  });
+}
+

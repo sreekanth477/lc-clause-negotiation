@@ -171,40 +171,56 @@ export async function parseSessionClauses(
     data: { status: 'PARSING' },
   });
 
-  const parsedClauses = await parseLC({
-    rawText: session.rawText,
-    lcType: session.lcType as import('@lc-copilot/shared').LCType,
-  });
+  try {
+    const parsedClauses = await parseLC({
+      rawText: session.rawText,
+      lcType: session.lcType as import('@lc-copilot/shared').LCType,
+    });
 
-  // Delete existing clauses (re-parse scenario)
-  await prisma.clause.deleteMany({ where: { sessionId } });
+    await prisma.$transaction(async (transaction) => {
+      // Remove dependent review data before replacing clauses on a re-parse.
+      const existingClauses = await transaction.clause.findMany({
+        where: { sessionId },
+        select: { id: true },
+      });
+      const existingIds = existingClauses.map((clause) => clause.id);
+      if (existingIds.length > 0) {
+        await transaction.feedback.deleteMany({ where: { clauseId: { in: existingIds } } });
+        await transaction.officerDecision.deleteMany({ where: { clauseId: { in: existingIds } } });
+        await transaction.alternative.deleteMany({ where: { clauseId: { in: existingIds } } });
+        await transaction.clause.deleteMany({ where: { id: { in: existingIds } } });
+      }
 
-  // Store clauses in DB with placeholder risk values
-  await prisma.clause.createMany({
-    data: parsedClauses.map((c) => ({
-      clauseIndex: c.clauseIndex,
-      clauseType: c.clauseType as import('@prisma/client').ClauseType,
-      originalText: c.text,
-      riskLevel: RiskLevel.COMPLIANT as import('@prisma/client').RiskLevel,
-      riskFindings: [],
-      ucpArticles: [],
-      bankRulesHit: [],
-      confidenceScore: 0,
-      sessionId,
-    })),
-  });
+      await transaction.clause.createMany({
+        data: parsedClauses.map((c) => ({
+          clauseIndex: c.clauseIndex,
+          clauseType: c.clauseType as import('@prisma/client').ClauseType,
+          originalText: c.text,
+          riskLevel: RiskLevel.COMPLIANT as import('@prisma/client').RiskLevel,
+          riskFindings: [],
+          ucpArticles: [],
+          bankRulesHit: [],
+          confidenceScore: 0,
+          sessionId,
+        })),
+      });
 
-  // Update status back to IN_REVIEW
-  await prisma.lCSession.update({
-    where: { id: sessionId },
-    data: { status: 'IN_REVIEW' },
-  });
+      await transaction.lCSession.update({
+        where: { id: sessionId },
+        data: { status: 'IN_REVIEW' },
+      });
+    });
 
-  await logAuditEvent(sessionId, officerId, AuditEventType.CLAUSE_PARSED, {
-    clauseCount: parsedClauses.length,
-  });
+    await logAuditEvent(sessionId, officerId, AuditEventType.CLAUSE_PARSED, {
+      clauseCount: parsedClauses.length,
+    });
 
-  return parsedClauses;
+    return parsedClauses;
+  } catch (error) {
+    // A failed provider call must not leave a session appearing to parse forever.
+    await prisma.lCSession.update({ where: { id: sessionId }, data: { status: 'IN_REVIEW' } });
+    throw error;
+  }
 }
 
 export async function analyseSessionClauses(
@@ -317,3 +333,4 @@ export async function analyseSessionClauses(
   res.write(`data: ${JSON.stringify({ type: 'COMPLETE' })}\n\n`);
   res.end();
 }
+

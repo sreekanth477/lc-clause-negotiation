@@ -12,6 +12,8 @@ import {
   AlignmentType,
   BorderStyle,
 } from 'docx';
+import { existsSync } from 'fs';
+import path from 'path';
 
 const prisma = new PrismaClient();
 
@@ -150,9 +152,11 @@ export async function exportToPDF(sessionId: string): Promise<Buffer> {
 
   // Dynamic import to avoid startup cost
   const puppeteer = await import('puppeteer');
+  const executablePath = findChromeExecutable();
   const browser = await puppeteer.default.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    ...(executablePath ? { executablePath } : {}),
   });
 
   try {
@@ -180,6 +184,27 @@ export async function exportToPDF(sessionId: string): Promise<Buffer> {
   } finally {
     await browser.close();
   }
+}
+
+function findChromeExecutable(): string | undefined {
+  const candidates = [
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+    process.platform === 'win32' && process.env.ProgramFiles
+      ? path.join(process.env.ProgramFiles, 'Google', 'Chrome', 'Application', 'chrome.exe')
+      : undefined,
+    process.platform === 'win32' && process.env['ProgramFiles(x86)']
+      ? path.join(process.env['ProgramFiles(x86)']!, 'Google', 'Chrome', 'Application', 'chrome.exe')
+      : undefined,
+    process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe')
+      : undefined,
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  ];
+
+  return candidates.find((candidate): candidate is string => Boolean(candidate && existsSync(candidate)));
 }
 
 export async function exportToDOCX(sessionId: string): Promise<Buffer> {
@@ -361,3 +386,4 @@ export async function exportToDOCX(sessionId: string): Promise<Buffer> {
 
   return Packer.toBuffer(doc);
 }
+

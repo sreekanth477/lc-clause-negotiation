@@ -1,8 +1,9 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Outlet, useLocation, useMatches } from 'react-router-dom'
 import { Menu, X, ChevronRight } from 'lucide-react'
 import { Sidebar } from './Sidebar'
 import type { User } from '../../api/client'
+import { api } from '../../api/client'
 
 function getStoredUser(): User | null {
   try {
@@ -42,9 +43,22 @@ function pageTitle(pathname: string): string {
 export const AppShell: React.FC = () => {
   const user = getStoredUser()
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [analysisMode, setAnalysisMode] = useState<'AI' | 'DEMO_RULES' | 'UNCONFIGURED' | null>(null)
   const location = useLocation()
   const breadcrumbs = useBreadcrumbs()
   const title = pageTitle(location.pathname)
+
+  useEffect(() => {
+    let cancelled = false
+    api.system.getHealth()
+      .then((health) => {
+        if (!cancelled) setAnalysisMode(health.analysisMode)
+      })
+      .catch(() => {
+        if (!cancelled) setAnalysisMode('UNCONFIGURED')
+      })
+    return () => { cancelled = true }
+  }, [])
 
   if (!user) return null
 
@@ -123,9 +137,20 @@ export const AppShell: React.FC = () => {
 
         {/* Page content */}
         <main className="flex-1 p-6" id="main-content">
+          {analysisMode === 'DEMO_RULES' && (
+            <div role="status" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              <strong>Local demo mode:</strong> clause parsing, risk checks, wording suggestions, and reports use deterministic local rules because no AI provider key is configured.
+            </div>
+          )}
+          {analysisMode === 'UNCONFIGURED' && (
+            <div role="status" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+              AI analysis is not configured. Set <code>ANTHROPIC_API_KEY</code> or enable <code>DEMO_MODE=true</code> for local development.
+            </div>
+          )}
           <Outlet />
         </main>
       </div>
     </div>
   )
 }
+

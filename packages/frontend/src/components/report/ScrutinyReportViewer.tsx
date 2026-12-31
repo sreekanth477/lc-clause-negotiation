@@ -116,7 +116,7 @@ export const ScrutinyReportViewer: React.FC<ScrutinyReportViewerProps> = ({ repo
               <tbody className="divide-y divide-gray-100">
                 {report.clauses.map((clause) => (
                   <tr key={clause.clauseIndex} className="hover:bg-gray-50">
-                    <td className="px-3 py-3 text-gray-500">{clause.clauseIndex + 1}</td>
+                    <td className="px-3 py-3 text-gray-500">{clause.clauseIndex}</td>
                     <td className="px-3 py-3 text-gray-700 font-medium">
                       {formatClauseType(clause.clauseType)}
                     </td>
@@ -151,3 +151,4 @@ export const ScrutinyReportViewer: React.FC<ScrutinyReportViewerProps> = ({ repo
     </div>
   )
 }
+

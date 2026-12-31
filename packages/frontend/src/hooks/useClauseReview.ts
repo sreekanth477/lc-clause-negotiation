@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react'
+import { useState, useRef, useCallback, useEffect } from 'react'
 import { useLCStore } from '../store/lcStore'
 import type { ClauseAnalysisSSEEvent } from '@lc-copilot/shared'
 
@@ -8,69 +8,119 @@ interface UseClauseReviewResult {
   progress: { total: number; completed: number; status: string }
 }
 
+type AnalysisMessage =
+  | ClauseAnalysisSSEEvent
+  | { type: 'COMPLETE' }
+  | { type: 'PROGRESS'; total: number; completed: number }
+  | { type: 'ERROR'; message: string }
+  | { clauseId: string; clauseIndex: number; error: string }
+
 export function useClauseReview(sessionId: string): UseClauseReviewResult {
-  const { updateClauseAnalysis, setAnalysisProgress, analysisProgress, clauses } = useLCStore()
+  const { updateClauseAnalysis, setAnalysisProgress, clauses } = useLCStore()
   const [isAnalysing, setIsAnalysing] = useState(false)
-  const esRef = useRef<EventSource | null>(null)
+  const controllerRef = useRef<AbortController | null>(null)
+
+  useEffect(() => () => controllerRef.current?.abort(), [])
 
   const startAnalysis = useCallback(() => {
     if (isAnalysing) return
 
-    // Close any existing connection
-    if (esRef.current) {
-      esRef.current.close()
-      esRef.current = null
-    }
-
-    const token = localStorage.getItem('lc_token') ?? ''
-    const url = `/api/lc/sessions/${sessionId}/analyse?token=${encodeURIComponent(token)}`
-    const es = new EventSource(url)
-    esRef.current = es
+    controllerRef.current?.abort()
+    const controller = new AbortController()
+    controllerRef.current = controller
+    const token = localStorage.getItem('lc_token')
+    let completed = 0
+    let errorCount = 0
+    let receivedComplete = false
 
     setIsAnalysing(true)
     setAnalysisProgress({ status: 'analysing', total: clauses.length, completed: 0 })
 
-    es.onmessage = (event: MessageEvent) => {
-      try {
-        const data = JSON.parse(event.data as string) as
-          | ClauseAnalysisSSEEvent
-          | { type: 'COMPLETE' }
-          | { type: 'PROGRESS'; total: number; completed: number }
-
-        if ('type' in data) {
-          if (data.type === 'COMPLETE') {
-            setIsAnalysing(false)
-            setAnalysisProgress({ status: 'complete' })
-            es.close()
-            esRef.current = null
-          } else if (data.type === 'PROGRESS') {
-            setAnalysisProgress({
-              total: data.total,
-              completed: data.completed,
-              status: 'analysing',
-            })
-          }
-        } else {
-          // ClauseAnalysisSSEEvent
-          const evt = data as ClauseAnalysisSSEEvent
-          updateClauseAnalysis(evt.clauseId, evt.analysis, evt.alternatives)
-          setAnalysisProgress({
-            completed: (analysisProgress?.completed ?? 0) + 1,
-            status: 'analysing',
-          })
+    const handleMessage = (message: AnalysisMessage) => {
+      if ('type' in message) {
+        if (message.type === 'COMPLETE') {
+          receivedComplete = true
+          return
         }
-      } catch {
-        // Ignore parse errors
+        if (message.type === 'ERROR') {
+          errorCount += 1
+          return
+        }
+        if (message.type === 'PROGRESS') {
+          setAnalysisProgress({ total: message.total, completed: message.completed, status: 'analysing' })
+          return
+        }
+      }
+
+      if ('error' in message) {
+        errorCount += 1
+        completed += 1
+        setAnalysisProgress({ completed, status: 'analysing' })
+        return
+      }
+
+      updateClauseAnalysis(message.clauseId, message.analysis, message.alternatives)
+      completed += 1
+      setAnalysisProgress({ completed, status: 'analysing' })
+    }
+
+    const readStream = async () => {
+      try {
+        const response = await fetch(`/api/lc/sessions/${sessionId}/analyse`, {
+          method: 'POST',
+          headers: {
+            Accept: 'text/event-stream',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          signal: controller.signal,
+        })
+
+        if (!response.ok) {
+          throw new Error(`Analysis request failed (HTTP ${response.status})`)
+        }
+        if (!response.body) throw new Error('Analysis stream is unavailable')
+
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        const consumeBlock = (block: string) => {
+          const data = block
+            .split(/\r?\n/)
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trimStart())
+            .join('\n')
+          if (data) handleMessage(JSON.parse(data) as AnalysisMessage)
+        }
+
+        while (true) {
+          const { value, done } = await reader.read()
+          buffer += decoder.decode(value, { stream: !done })
+          const blocks = buffer.split(/\r?\n\r?\n/)
+          buffer = blocks.pop() ?? ''
+          blocks.forEach(consumeBlock)
+          if (done) break
+        }
+        if (buffer.trim()) consumeBlock(buffer)
+
+        setAnalysisProgress({
+          total: clauses.length,
+          completed,
+          status: receivedComplete && errorCount === 0 ? 'complete' : 'error',
+        })
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.error('Clause analysis failed:', error)
+          setAnalysisProgress({ status: 'error' })
+        }
+      } finally {
+        if (controllerRef.current === controller) controllerRef.current = null
+        setIsAnalysing(false)
       }
     }
 
-    es.onerror = () => {
-      setIsAnalysing(false)
-      setAnalysisProgress({ status: 'error' })
-      es.close()
-      esRef.current = null
-    }
+    void readStream()
   }, [sessionId, isAnalysing, clauses.length, updateClauseAnalysis, setAnalysisProgress])
 
-  return { startAnalysis, isAnalysing, progress: analysisProgress }
+  return { startAnalysis, isAnalysing, progress: useLCStore((state) => state.analysisProgress) }
 }
+

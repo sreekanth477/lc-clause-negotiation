@@ -103,7 +103,7 @@ export const ClauseReview: React.FC = () => {
       recordDecision(activeClause.id, { decision: type, finalText, decisionNote: note })
       setDecisionMode('none')
       setEditText('')
-      toastSuccess('Decision recorded', `Clause ${activeClause.clauseIndex + 1} marked as ${type.replace(/_/g, ' ').toLowerCase()}.`)
+      toastSuccess('Decision recorded', `Clause ${activeClause.clauseIndex} marked as ${type.replace(/_/g, ' ').toLowerCase()}.`)
     } catch {
       toastError('Failed to save decision', 'Please try again.')
     } finally {
@@ -296,6 +296,12 @@ export const ClauseReview: React.FC = () => {
               </div>
             </div>
           )}
+
+          {!isAnalysing && progress.status === 'error' && (
+            <p role="alert" className="text-sm text-red-600">
+              Some clauses could not be analysed. Check the service configuration and try again.
+            </p>
+          )}
         </div>
 
         {/* Main content */}
@@ -322,7 +328,7 @@ export const ClauseReview: React.FC = () => {
               <div className="bg-white border border-gray-200 rounded-xl p-5">
                 <div className="flex items-center gap-3 flex-wrap">
                   <span className="text-xs bg-gray-100 text-gray-600 font-bold px-2 py-1 rounded-md">
-                    Clause {activeClause.clauseIndex + 1}
+                    Clause {activeClause.clauseIndex}
                   </span>
                   <span className="text-sm font-semibold text-gray-800">
                     {formatClauseType(activeClause.clauseType)}
@@ -703,3 +709,4 @@ export const ClauseReview: React.FC = () => {
     </div>
   )
 }
+

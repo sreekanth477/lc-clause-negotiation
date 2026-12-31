@@ -33,7 +33,7 @@ export const ClauseCard: React.FC<ClauseCardProps> = ({ clause, isActive, onClic
             isActive ? 'bg-[#1e3a5f] text-white' : 'bg-gray-200 text-gray-600'
           }`}
         >
-          {clause.clauseIndex + 1}
+          {clause.clauseIndex}
         </span>
 
         <div className="flex-1 min-w-0">
@@ -72,3 +72,4 @@ export const ClauseCard: React.FC<ClauseCardProps> = ({ clause, isActive, onClic
     </button>
   )
 }
+

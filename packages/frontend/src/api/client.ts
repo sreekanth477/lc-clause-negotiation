@@ -89,6 +89,59 @@ export interface OfficerDecisionData {
   decisionNote?: string
 }
 
+export interface AppHealth {
+  status: string
+  analysisMode: 'AI' | 'DEMO_RULES' | 'UNCONFIGURED'
+}
+
+type ApiClause = Partial<ClauseWithAnalysis> & {
+  originalText?: string
+  riskFindings?: unknown
+  officerDecision?: ClauseDecision | null
+  feedbacks?: Array<{ rating: FeedbackRating; createdAt: string }>
+}
+
+type ApiSessionDetail = Omit<LCSessionDetail, 'clauses'> & {
+  clauses: ApiClause[]
+  officer?: { name?: string }
+}
+
+function mapClause(clause: ApiClause, officerName = ''): ClauseWithAnalysis {
+  const rawFindings = clause.findings ?? clause.riskFindings
+  const decision = clause.decision ?? clause.officerDecision ?? undefined
+  return {
+    id: clause.id ?? '',
+    sessionId: clause.sessionId ?? '',
+    clauseIndex: clause.clauseIndex ?? 0,
+    clauseType: clause.clauseType as ClauseType,
+    text: clause.text ?? clause.originalText ?? '',
+    riskLevel: clause.riskLevel,
+    isSoftClause: clause.isSoftClause,
+    confidenceScore: clause.confidenceScore,
+    findings: Array.isArray(rawFindings)
+      ? rawFindings as NonNullable<ClauseWithAnalysis['findings']>
+      : [],
+    ucpArticles: clause.ucpArticles ?? [],
+    bankRulesHit: clause.bankRulesHit ?? [],
+    alternatives: clause.alternatives?.map(({ wording, rationale, ucpBasis }) => ({ wording, rationale, ucpBasis })) ?? [],
+    analysis: clause.analysis,
+    decision: decision
+      ? { ...decision, decidedBy: decision.decidedBy || officerName }
+      : undefined,
+    isEscalated: clause.isEscalated ?? false,
+    escalationNote: clause.escalationNote,
+    feedbackRating: clause.feedbackRating ?? clause.feedbacks?.[0]?.rating,
+  }
+}
+
+function countRisks(clauses: Array<{ riskLevel?: RiskLevel }>) {
+  const counts = { HIGH: 0, MEDIUM: 0, LOW: 0, COMPLIANT: 0 }
+  for (const clause of clauses) {
+    if (clause.riskLevel) counts[clause.riskLevel] += 1
+  }
+  return counts
+}
+
 // ─── Axios instance ───────────────────────────────────────────────────────────
 
 const httpClient = axios.create({
@@ -126,6 +179,13 @@ export const api = {
     },
   },
 
+  system: {
+    async getHealth(): Promise<AppHealth> {
+      const { data } = await httpClient.get('/health')
+      return data
+    },
+  },
+
   lc: {
     async createSession(
       payload: CreateLCSessionInput
@@ -140,12 +200,23 @@ export const api = {
       limit?: number
     }): Promise<{ sessions: LCSession[]; total: number }> {
       const { data } = await httpClient.get('/lc/sessions', { params })
-      return data
+      return {
+        ...data,
+        sessions: data.sessions.map((session: LCSession & { clauses?: Array<{ riskLevel?: RiskLevel }> }) => ({
+          ...session,
+          riskCounts: session.riskCounts ?? countRisks(session.clauses ?? []),
+        })),
+      }
     },
 
     async getSession(id: string): Promise<LCSessionDetail> {
       const { data } = await httpClient.get(`/lc/sessions/${id}`)
-      return data
+      const session = data as ApiSessionDetail
+      return {
+        ...session,
+        createdByName: session.createdByName ?? session.officer?.name,
+        clauses: session.clauses.map((clause) => mapClause(clause, session.officer?.name)),
+      }
     },
 
     async parseSession(id: string): Promise<{ clauses: ParsedClause[] }> {
@@ -155,7 +226,27 @@ export const api = {
 
     async getReport(id: string): Promise<ScrutinyReport> {
       const { data } = await httpClient.get(`/lc/sessions/${id}/report`)
-      return data
+      return {
+        ...data,
+        clauses: data.clauses.map((clause: ApiClause) => {
+          const mapped = mapClause(clause)
+          return {
+            clauseIndex: mapped.clauseIndex,
+            clauseType: mapped.clauseType,
+            originalText: mapped.text,
+            riskLevel: mapped.riskLevel,
+            isSoftClause: mapped.isSoftClause ?? false,
+            confidenceScore: mapped.confidenceScore ?? 0,
+            findings: mapped.findings ?? [],
+            ucpArticles: mapped.ucpArticles ?? [],
+            bankRulesHit: mapped.bankRulesHit ?? [],
+            alternatives: mapped.alternatives ?? [],
+            decision: mapped.decision,
+            isEscalated: mapped.isEscalated ?? false,
+            escalationNote: mapped.escalationNote,
+          }
+        }),
+      }
     },
 
     async exportPDF(id: string): Promise<Blob> {
@@ -173,21 +264,21 @@ export const api = {
     },
 
     async completeSession(id: string): Promise<void> {
-      await httpClient.patch(`/lc/sessions/${id}/complete`)
+      await httpClient.patch(`/lc/sessions/${id}/status`, { status: 'COMPLETED' })
     },
   },
 
   clauses: {
     async submitDecision(id: string, payload: OfficerDecisionInput): Promise<void> {
-      await httpClient.post(`/lc/clauses/${id}/decision`, payload)
+      await httpClient.post(`/clauses/${id}/decision`, payload)
     },
 
     async escalate(id: string, note: string): Promise<void> {
-      await httpClient.post(`/lc/clauses/${id}/escalate`, { escalationNote: note })
+      await httpClient.post(`/clauses/${id}/escalate`, { escalationNote: note })
     },
 
     async submitFeedback(id: string, payload: FeedbackInput): Promise<void> {
-      await httpClient.post(`/lc/clauses/${id}/feedback`, payload)
+      await httpClient.post(`/clauses/${id}/feedback`, payload)
     },
   },
 
@@ -205,3 +296,4 @@ export const api = {
     },
   },
 }
+

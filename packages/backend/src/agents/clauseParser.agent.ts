@@ -1,10 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { PrismaClient } from '@prisma/client';
 import {
+  ClauseType,
   ClauseParserInput,
   ClauseParserOutput,
   ClauseParserOutputSchema,
 } from '@lc-copilot/shared';
+import { requireAnalysisConfiguration } from './agentMode';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const prisma = new PrismaClient();
@@ -24,6 +26,10 @@ Output JSON schema:
 [{ "clauseIndex": number, "clauseType": string, "text": string }]`;
 
 export async function parseLC(input: ClauseParserInput): Promise<ClauseParserOutput> {
+  if (requireAnalysisConfiguration()) {
+    return parseLCWithLocalRules(input.rawText);
+  }
+
   const startTime = Date.now();
 
   const userMessage = `Parse the following ${input.lcType} Letter of Credit into typed clauses:\n\n${input.rawText}`;
@@ -87,3 +93,54 @@ export async function parseLC(input: ClauseParserInput): Promise<ClauseParserOut
 
   return validation.data;
 }
+
+function parseLCWithLocalRules(rawText: string): ClauseParserOutput {
+  const headings: Array<{ type: ClauseType; pattern: RegExp }> = [
+    { type: ClauseType.CREDIT_AMOUNT, pattern: /^(?:CREDIT AMOUNT|AMOUNT)\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.AVAILABILITY_TERMS, pattern: /^AVAILABILITY(?: TERMS)?\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.EXPIRY_DATE, pattern: /^EXPIRY(?: DATE)?\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.SHIPMENT_TERMS, pattern: /^SHIPMENT(?: TERMS)?\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.DOCUMENT_REQUIREMENTS, pattern: /^DOCUMENTS? (?:REQUIRED|REQUIREMENTS)\s*[:\-]?\s*(.*)$/i },
+    { type: ClauseType.PAYMENT_TERMS, pattern: /^PAYMENT(?: TERMS)?\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.REIMBURSEMENT, pattern: /^REIMBURSEMENT(?: TERMS)?\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.CONFIRMATION, pattern: /^CONFIRMATION(?: INSTRUCTIONS)?\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.SPECIAL_CONDITIONS, pattern: /^SPECIAL CONDITIONS?\s*[:\-]\s*(.*)$/i },
+    { type: ClauseType.GOVERNING_LAW, pattern: /^(?:GOVERNING LAW|RULES APPLICABLE)\s*[:\-]\s*(.*)$/i },
+  ];
+
+  const parsed: ClauseParserOutput = [];
+  let current: { type: ClauseType; lines: string[] } | null = null;
+  const flush = () => {
+    if (!current) return;
+    const text = current.lines.join('\n').trim();
+    if (text) parsed.push({ clauseIndex: parsed.length + 1, clauseType: current.type, text });
+    current = null;
+  };
+
+  for (const line of rawText.replace(/\r/g, '').split('\n')) {
+    const heading = headings.find(({ pattern }) => pattern.test(line.trim()));
+    if (heading) {
+      flush();
+      const match = line.trim().match(heading.pattern)!;
+      current = { type: heading.type, lines: match[1]?.trim() ? [match[1].trim()] : [] };
+      continue;
+    }
+
+    // A non-clause label (for example APPLICANT or BENEFICIARY) ends the
+    // current field without being treated as a clause itself.
+    if (/^[A-Z][A-Z0-9 /()'&.-]{1,48}\s*:/i.test(line.trim())) {
+      flush();
+      continue;
+    }
+
+    if (current && line.trim()) current.lines.push(line.trim());
+  }
+  flush();
+
+  if (parsed.length === 0 && rawText.trim()) {
+    parsed.push({ clauseIndex: 1, clauseType: ClauseType.OTHER, text: rawText.trim() });
+  }
+
+  return ClauseParserOutputSchema.parse(parsed);
+}
+

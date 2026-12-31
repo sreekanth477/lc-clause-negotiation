@@ -36,9 +36,16 @@ const authLimiter = rateLimit({
 });
 
 // ─── Health Check ────────────────────────────────────────────────────────────
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString(), service: 'lc-copilot-backend' });
-});
+const healthCheck = (_req: express.Request, res: express.Response) => {
+  const analysisMode = process.env.ANTHROPIC_API_KEY
+    ? 'AI'
+    : process.env.DEMO_MODE === 'true' && process.env.NODE_ENV !== 'production'
+      ? 'DEMO_RULES'
+      : 'UNCONFIGURED';
+  res.json({ status: 'ok', timestamp: new Date().toISOString(), service: 'lc-copilot-backend', analysisMode });
+};
+app.get('/health', healthCheck);
+app.get('/api/health', healthCheck);
 
 // ─── Routes ──────────────────────────────────────────────────────────────────
 app.use('/api/auth', authLimiter, authRoutes);
@@ -57,3 +64,4 @@ app.listen(PORT, () => {
 });
 
 export default app;
+

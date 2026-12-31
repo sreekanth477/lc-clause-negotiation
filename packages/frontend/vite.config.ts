@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
   plugins: [react()],
@@ -14,7 +15,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@lc-copilot/shared': '../shared/src/index.ts'
+      '@lc-copilot/shared': fileURLToPath(new URL('../shared/src/index.ts', import.meta.url))
     }
   }
 })
+

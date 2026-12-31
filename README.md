@@ -96,6 +96,7 @@ Edit `packages/backend/.env`:
 ```env
 DATABASE_URL=postgresql://user:password@localhost:5432/lc_copilot
 ANTHROPIC_API_KEY=sk-ant-...
+DEMO_MODE=false
 JWT_SECRET=your-super-secret-jwt-key-min-32-chars
 JWT_EXPIRES_IN=8h
 FRONTEND_URL=http://localhost:5173
@@ -104,6 +105,8 @@ NODE_ENV=development
 MAX_FILE_SIZE_MB=10
 VECTOR_DIMENSIONS=1536
 ```
+
+For local work without an Anthropic key, set `DEMO_MODE=true` with `NODE_ENV=development`. The app will use deterministic local parsing and rules, and shows a demo-mode banner. These results are for workflow testing and require a qualified review before use.
 
 ### 3. Run database migrations
 
@@ -123,6 +126,14 @@ Seeds:
 - UCP 600 (Articles 1–39) + ISBP 821 knowledge chunks into pgvector store
 - 3 demo users (see credentials below)
 - 1 demo LC session with 8 diverse clauses
+
+To add repeatable workflow fixtures, run:
+
+```bash
+pnpm db:seed:testdata
+```
+
+This creates three `TEST-DATA-*` sessions covering a pending review, compliance escalation, and completed report. The seed is idempotent; rerunning it resets only those fixtures to their starting state.
 
 ### 5. Start the application
 
@@ -259,7 +270,7 @@ Client                           Server
   |← data: { type: "COMPLETE" } ------------------|
 ```
 
-Frontend uses `EventSource` in the `useClauseReview` hook to update the Zustand store in real-time as each clause is analysed.
+Frontend uses an authenticated `fetch()` stream in the `useClauseReview` hook to update the Zustand store in real time as each clause is analysed.
 
 ---
 
@@ -288,3 +299,4 @@ lc-copilot/
 ├── pnpm-workspace.yaml
 └── .env.example
 ```
+

@@ -13,12 +13,14 @@ export const ClauseComparison: React.FC<ClauseComparisonProps> = ({
   proposedText,
 }) => {
   const [showDiff, setShowDiff] = useState(true)
+  const original = originalText ?? ''
+  const proposed = proposedText ?? ''
 
   const diffs = useMemo(() => {
-    const d = dmp.diff_main(originalText, proposedText)
+    const d = dmp.diff_main(original, proposed)
     dmp.diff_cleanupSemantic(d)
     return d
-  }, [originalText, proposedText])
+  }, [original, proposed])
 
   return (
     <div className="space-y-2">
@@ -62,9 +64,10 @@ export const ClauseComparison: React.FC<ClauseComparisonProps> = ({
             })}
           </>
         ) : (
-          <span className="text-gray-800">{proposedText}</span>
+          <span className="text-gray-800">{proposed}</span>
         )}
       </div>
     </div>
   )
 }
+
