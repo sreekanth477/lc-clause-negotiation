@@ -173,4 +173,6 @@ model ClauseKnowledgeChunk {
   content    String                        @db.Text
   embedding  Unsupported("vector(1536)")?
   createdAt  DateTime                      @default(now())
+
+  @@unique([source, articleRef])
 }

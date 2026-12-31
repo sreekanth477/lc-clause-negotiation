@@ -1,33 +1,37 @@
-import Anthropic from '@anthropic-ai/sdk';
-
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY,
-});
-
 const VECTOR_DIMENSIONS = parseInt(process.env.VECTOR_DIMENSIONS ?? '1536', 10);
+const OPENAI_EMBEDDING_MODEL = process.env.OPENAI_EMBEDDING_MODEL ?? 'text-embedding-3-small';
+
+export class EmbeddingProviderUnconfiguredError extends Error {
+  statusCode = 503;
+  constructor() {
+    super(
+      'Embedding provider is not configured. Set OPENAI_API_KEY for pgvector semantic search (or enable DEMO_MODE=true in development).'
+    );
+    this.name = 'EmbeddingProviderUnconfiguredError';
+  }
+}
 
 /**
- * Generate an embedding vector for the given text.
- * Uses a structured prompt to extract a semantic embedding via Claude,
- * or falls back to random vectors in dev mode when no API key is set.
- *
- * In production with OpenAI key, delegates to OpenAI text-embedding-3-small.
- * Otherwise, uses Claude to extract key semantic features and builds a
- * deterministic pseudo-embedding for RAG similarity.
+ * Generates an embedding vector for RAG indexing and retrieval.
+ * - Uses OpenAI `text-embedding-3-small` whenever OPENAI_API_KEY is set.
+ * - Uses a deterministic local vector ONLY in non-production demo/test mode.
+ * - Throws EmbeddingProviderUnconfiguredError otherwise (caught by vectorStore to
+ *   fall back cleanly to UCP 600 keyword context rather than random vectors).
  */
 export async function generateEmbedding(text: string): Promise<number[]> {
-  // Development mock: return deterministic pseudo-random vector
-  if (process.env.NODE_ENV === 'development' && !process.env.ANTHROPIC_API_KEY) {
-    return generateMockEmbedding(text);
-  }
-
-  // OpenAI path (preferred for actual embeddings)
   if (process.env.OPENAI_API_KEY) {
     return generateOpenAIEmbedding(text);
   }
 
-  // Claude-based semantic extraction fallback
-  return generateClaudeEmbedding(text);
+  const allowLocalMock =
+    process.env.NODE_ENV !== 'production' &&
+    (process.env.DEMO_MODE === 'true' || process.env.NODE_ENV === 'test' || process.env.NODE_ENV === 'development');
+
+  if (allowLocalMock) {
+    return generateMockEmbedding(text);
+  }
+
+  throw new EmbeddingProviderUnconfiguredError();
 }
 
 async function generateOpenAIEmbedding(text: string): Promise<number[]> {
@@ -39,86 +43,41 @@ async function generateOpenAIEmbedding(text: string): Promise<number[]> {
     },
     body: JSON.stringify({
       input: text,
-      model: 'text-embedding-3-small',
+      model: OPENAI_EMBEDDING_MODEL,
       dimensions: VECTOR_DIMENSIONS,
     }),
   });
 
   if (!response.ok) {
-    throw new Error(`OpenAI embedding API error: ${response.statusText}`);
+    throw new Error(`OpenAI embedding API error (${response.status}): ${response.statusText}`);
   }
 
-  const data = (await response.json()) as { data: Array<{ embedding: number[] }> };
-  return data.data[0].embedding;
-}
-
-async function generateClaudeEmbedding(text: string): Promise<number[]> {
-  // Use Claude to extract semantic features, then hash to a fixed-dim vector
-  const response = await anthropic.messages.create({
-    model: 'claude-sonnet-4-20250514',
-    max_tokens: 1024,
-    messages: [
-      {
-        role: 'user',
-        content: `Extract the key semantic concepts from the following trade finance text as a JSON array of 50 weighted concept scores (0.0-1.0). Each score represents how strongly this text relates to a specific trade finance concept dimension. Return ONLY a JSON array of 50 numbers.\n\nText: ${text.slice(0, 500)}`,
-      },
-    ],
-  });
-
-  try {
-    const content = response.content[0];
-    if (content.type !== 'text') throw new Error('Unexpected response type');
-
-    const rawText = content.text.trim();
-    const jsonMatch = rawText.match(/\[[\d.,\s]+\]/);
-    if (!jsonMatch) throw new Error('No JSON array found in response');
-
-    const scores: number[] = JSON.parse(jsonMatch[0]);
-
-    // Expand 50-dim to VECTOR_DIMENSIONS via interpolation + hashing
-    return expandVector(scores, VECTOR_DIMENSIONS);
-  } catch {
-    // Fallback to mock if Claude response parsing fails
-    return generateMockEmbedding(text);
+  const data = (await response.json()) as { data?: Array<{ embedding?: number[] }> };
+  const embedding = data.data?.[0]?.embedding;
+  if (!Array.isArray(embedding) || embedding.length !== VECTOR_DIMENSIONS) {
+    throw new Error('OpenAI embedding API returned an unexpected vector payload');
   }
+  return embedding;
 }
 
-function expandVector(scores: number[], targetDim: number): number[] {
-  const result: number[] = new Array(targetDim).fill(0);
-  const ratio = scores.length / targetDim;
-
-  for (let i = 0; i < targetDim; i++) {
-    const srcIdx = Math.floor(i * ratio);
-    const srcIdxNext = Math.min(srcIdx + 1, scores.length - 1);
-    const t = (i * ratio) - srcIdx;
-    result[i] = scores[srcIdx] * (1 - t) + scores[srcIdxNext] * t;
-  }
-
-  // Normalize to unit vector
-  const magnitude = Math.sqrt(result.reduce((sum, v) => sum + v * v, 0));
-  return result.map((v) => (magnitude > 0 ? v / magnitude : 0));
-}
-
-function generateMockEmbedding(text: string): number[] {
-  // Deterministic pseudo-random based on text content (for dev/testing)
+export function generateMockEmbedding(text: string): number[] {
   const seed = hashString(text);
   const vector: number[] = [];
-  let state = seed;
+  let state = seed >>> 0;
 
   for (let i = 0; i < VECTOR_DIMENSIONS; i++) {
-    state = (state * 1664525 + 1013904223) & 0xffffffff;
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     vector.push((state / 0xffffffff) * 2 - 1);
   }
 
-  // Normalize
   const magnitude = Math.sqrt(vector.reduce((sum, v) => sum + v * v, 0));
-  return vector.map((v) => v / magnitude);
+  return vector.map((v) => (magnitude > 0 ? v / magnitude : 0));
 }
 
 function hashString(str: string): number {
   let hash = 5381;
   for (let i = 0; i < str.length; i++) {
-    hash = ((hash << 5) + hash) ^ str.charCodeAt(i);
+    hash = (((hash << 5) + hash) ^ str.charCodeAt(i)) >>> 0;
   }
-  return Math.abs(hash);
+  return hash;
 }

@@ -18,7 +18,8 @@ export async function storeKnowledgeChunk(
   const embedding = await generateEmbedding(`${title}\n${content}`);
   const embeddingStr = `[${embedding.join(',')}]`;
 
-  // Use raw SQL for vector storage since Prisma doesn't natively support pgvector
+  // Use raw SQL for vector storage since Prisma doesn't natively support pgvector.
+  // Upserts on (source, articleRef) so re-seeding never creates duplicate chunks.
   const result = await prisma.$queryRaw<Array<{ id: string }>>`
     INSERT INTO "ClauseKnowledgeChunk" (id, source, "articleRef", title, content, embedding, "createdAt")
     VALUES (
@@ -30,7 +31,10 @@ export async function storeKnowledgeChunk(
       ${embeddingStr}::vector,
       NOW()
     )
-    ON CONFLICT DO NOTHING
+    ON CONFLICT (source, "articleRef") DO UPDATE
+      SET title = EXCLUDED.title,
+          content = EXCLUDED.content,
+          embedding = EXCLUDED.embedding
     RETURNING id
   `;
 
