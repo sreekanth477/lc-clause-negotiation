@@ -1,98 +1,138 @@
 # LC Clause Negotiation AI Copilot
 
-An AI-powered trade finance application for bank-side Trade RMs and Issuance Officers to analyse, negotiate, and generate scrutiny reports for Letters of Credit under UCP 600.
+**A governed, human-in-the-loop AI workbench for bank-side Trade Relationship Managers and Issuance Officers to scrutinise, redline, negotiate, and approve draft Letters of Credit (LCs) under UCP 600 and ISBP 821 — before issuance.**
+
+> See [PRD.md](./PRD.md) for full product requirements and [DESIGN.md](./DESIGN.md) for the UI design system.
 
 ---
 
-## Architecture Overview
+## 1. The Problem We Are Solving
 
+In corporate trade finance, the highest-cost errors happen **before** a Letter of Credit is ever issued. When applicants submit draft LC wording, Trade Relationship Managers (RMs) and Issuance Officers must manually scrutinise every condition against **ICC UCP 600**, **ISBP 821**, and internal bank credit and sanctions policies.
+
+In practice, this manual pre-issuance review breaks down in four ways:
+
+- **Hidden Soft Clauses**: Phrases such as *"inspection certificate acceptable to applicant"* or *"subject to buyer's approval"* violate the independence principle (UCP 600 Articles 4 & 5), giving the applicant unilateral control over payment and exposing the issuing bank to dishonour disputes.
+- **Unworkable Timelines & Open-Ended Liability**: Short presentation windows (<21 calendar days under UCP 600 Art. 14(c)), vague document qualifiers (*"satisfactory"*, *"in good order"*), and evergreen auto-renewal wording in Standby LCs create operational discrepancies and unintended credit exposure.
+- **Slow, Inconsistent Negotiation Loops**: Officers rewrite problematic clauses ad hoc without standardized ICC-aligned wording or plain-English rationales to send back to applicants—stretching issuance turnaround from hours to days.
+- **Fragmented Compliance Governance**: Escalations to Trade Compliance routinely happen over email or chat, leaving weak audit trails, no central visibility into bank-wide risk trends, and no feedback loop on review quality.
+
+---
+
+## 2. What Competitors & Existing Tools Are Missing
+
+Most trade finance automation and legal AI tools miss the **pre-issuance, bank-side negotiation gap**:
+
+| Existing Category | What They Focus On | What They Miss |
+|---|---|---|
+| **Legacy Trade Core Systems** *(e.g., core issuance back-offices)* | Processing SWIFT MT700 fields, accounting, limits, and lifecycle booking. | No clause-level semantic risk analysis, no soft-clause detection in free-text Field 46A/47A, and no AI redlining. |
+| **Post-Presentation Doc-Checking AI** *(OCR + discrepancy checkers)* | Checking Bills of Lading, invoices, and certificates **after** shipment to spot discrepancies. | Too late—the defective clause is already legally binding in the issued LC, triggering discrepancy fees and payment delays. |
+| **Generic Legal / Contract AI** | General commercial contract review (NDAs, MSAs, SaaS agreements). | Lacks UCP 600 / ISBP 821 grounding, misses documentary-credit independence rules, and has no bank policy rule engine or RM-to-Compliance workflow. |
+| **Manual Checklists & Spreadsheets** | Static policy checklists filled out by individual officers. | Slow, subjective across officers, no automated ICC-compliant replacement wording, and poor auditability. |
+
+---
+
+## 3. What Is Unique About This Application
+
+1. **Shift-Left, Pre-Issuance Focus**: Instead of catching discrepancies *after* shipment, LC Copilot catches soft clauses, timeline traps, evergreen obligations, and sanctions triggers **at draft stage** before the bank commits its undertaking.
+2. **Hybrid Deterministic + RAG + Multi-Agent Architecture**: Rather than relying on a black-box LLM prompt alone, every clause passes through:
+   - A **deterministic bank policy rules engine** (`RULE_001`–`RULE_006` in `bankRules.config.json`) that runs before every model call.
+   - **pgvector RAG retrieval** grounded in seeded **UCP 600 (Articles 1–39) and ISBP 821** knowledge chunks.
+   - **4 specialized AI agents** (Clause Parser → Risk Analyser → Wording Generator → Report Generator) validated with strict Zod schemas.
+3. **Zero-Soft-Clause Rewriting + Semantic Redlines**: The Wording Generator is explicitly instructed to *eliminate* soft-clause elements (never merely soften them), returning ICC-aligned replacement wording paired with plain-English rationales, UCP article citations, and interactive `diff-match-patch` redline comparisons.
+4. **Bank-Grade Governance Built Into the Workflow**:
+   - **Hard Sign-Off Gate**: Sessions cannot proceed to final report completion until every `HIGH`-risk clause is explicitly actioned or escalated.
+   - **Dual-Role RM ↔ Compliance Loop**: `TRADE_RM` users are strictly scoped to their own sessions, while `COMPLIANCE_OFFICER` and `ADMIN` roles manage a centralized escalation queue, 30-day risk trends, AI acceptance/edit/rejection KPIs, and officer feedback metrics.
+   - **Full Audit & Cost Telemetry**: Every workflow event is recorded in `AuditLog`, and every LLM call logs model, token count, and latency in `ApiUsageLog`.
+5. **Transparent Local Demo Mode**: Supports full end-to-end workflow testing without an Anthropic API key using a visibly labeled deterministic local-rules engine (`DEMO_MODE=true` in development), plus idempotent `TEST-DATA-*` fixtures.
+
+---
+
+## 4. Key Benefits
+
+- **For Trade RMs & Issuance Officers**: Cut pre-issuance clause scrutiny and applicant redlining time dramatically with real-time streamed risk findings, one-click ICC-compliant wording suggestions, side-by-side diffs, and ready-to-send negotiation notes.
+- **For Trade Compliance Officers**: Gain a single escalation queue with full clause context, standardized resolution tracking, and live visibility into soft-clause frequency, risk trends, and AI performance metrics.
+- **For Bank Risk & Operations Leaders**: Reduce preventable documentary discrepancies, enforce uniform UCP 600 and internal policy standards across teams, and maintain an audit-ready record of every decision and override—exportable as hardened PDF or Word (`.docx`) Scrutiny Reports.
+- **For Corporate Applicants**: Receive faster issuance turnaround with clear, plain-English explanations of *why* a clause needs amendment and ready-to-accept replacement wording.
+
+---
+
+## 5. System Architecture
+
+```mermaid
+flowchart LR
+  subgraph Client["Frontend (React 18 · Vite · Zustand · Tailwind)"]
+    UI["Dashboard · New LC · Clause Review · Report · Compliance"]
+  end
+
+  subgraph API["Backend API (Node.js 20 · Express · TypeScript)"]
+    Auth["JWT Auth + RBAC + Rate Limiter"]
+    Routes["LC Sessions · Clauses · Compliance Routes"]
+    Export["Export Service (Hardened Puppeteer PDF · docx)"]
+  end
+
+  subgraph Agents["4-Agent Pipeline (Claude Sonnet / Local Demo Rules)"]
+    P["1. Clause Parser"] --> R["2. Risk Analyser"] --> W["3. Wording Generator"] --> Rep["4. Report Generator"]
+  end
+
+  subgraph Data["Data & Knowledge Layer (PostgreSQL 15 + pgvector)"]
+    DB["Prisma ORM (Sessions · Clauses · Decisions · AuditLog · ApiUsageLog)"]
+    RAG["pgvector Store (UCP 600 + ISBP 821)"]
+    Rules["Bank Rules Engine (bankRules.config.json)"]
+  end
+
+  UI -- "Axios REST + Authenticated SSE" --> Auth --> Routes
+  Routes --> Agents
+  Routes --> Export --> DB
+  Routes --> DB
+  R --> RAG
+  R --> Rules
+  Agents --> DB
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                     LC Copilot – System Architecture            │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│   Browser (React 18 + Vite + Tailwind)                         │
-│   ┌──────────────┐  ┌───────────────┐  ┌────────────────────┐ │
-│   │  Dashboard   │  │ ClauseReview  │  │ ComplianceDashboard │ │
-│   │  NewLCReview │  │ ScrutinyReport│  │ (OFFICER/ADMIN)    │ │
-│   └──────┬───────┘  └───────┬───────┘  └────────────────────┘ │
-│          │    Axios + SSE   │                                   │
-│          ▼                  ▼                                   │
-│   ┌─────────────────────────────────────────────────────────┐  │
-│   │             Express API (Node.js 20 + TypeScript)       │  │
-│   │                                                         │  │
-│   │  /api/auth     → JWT authentication                     │  │
-│   │  /api/lc/      → LC Session management + SSE analysis   │  │
-│   │  /api/clauses  → Decisions, escalations, feedback       │  │
-│   │  /api/compliance → Compliance dashboard                 │  │
-│   └──────┬──────────────────────────────────┬──────────────┘  │
-│          │                                  │                  │
-│          ▼                                  ▼                  │
-│   ┌──────────────┐                  ┌──────────────────────┐  │
-│   │  AI Agents   │                  │   PostgreSQL 15       │  │
-│   │              │                  │   + pgvector          │  │
-│   │  ┌─────────┐ │                  │                       │  │
-│   │  │ Parser  │ │                  │  LCSession            │  │
-│   │  │ Risk    │◄├──── RAG ─────────┤  Clause              │  │
-│   │  │ Wording │ │  (UCP 600 +      │  Alternative         │  │
-│   │  │ Report  │ │   ISBP 821)      │  OfficerDecision     │  │
-│   │  └─────────┘ │                  │  AuditLog            │  │
-│   │  Anthropic   │                  │  ApiUsageLog         │  │
-│   │  Claude API  │                  │  KnowledgeChunk      │  │
-│   └──────────────┘                  └──────────────────────┘  │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
+
+### SSE Streaming Flow (`/api/lc/sessions/:id/analyse`)
+
+The analysis endpoint streams clause-by-clause results over Server-Sent Events using an authenticated `fetch()` stream in `useClauseReview.ts`, updating the Zustand store in real time as each clause is analysed:
+
+1. Client sends `POST /api/lc/sessions/:id/analyse` with `Authorization: Bearer <token>`.
+2. Server runs `riskAnalyser` (pgvector RAG + Bank Rules + Claude/Demo Rules) and `wordingGenerator` per clause, persists results, and emits `data: { clauseId, clauseIndex, analysis, alternatives }`.
+3. Server emits `data: { type: "COMPLETE" }` when all clauses finish.
 
 ---
 
-## Tech Stack
+## 6. Tech Stack
 
-| Layer       | Technology                                              |
-|-------------|--------------------------------------------------------|
-| Frontend    | React 18, Vite, TypeScript, Tailwind CSS, Zustand      |
-| Backend     | Node.js 20, Express, TypeScript                        |
-| Database    | PostgreSQL 15 + pgvector extension (via Prisma ORM)    |
-| AI Engine   | Anthropic Claude API (`claude-sonnet-4-20250514`)      |
-| Auth        | JWT (jsonwebtoken) with role-based access control      |
-| PDF Export  | Puppeteer                                              |
-| DOCX Export | docx npm library                                       |
-| Testing     | Vitest + Supertest                                     |
-| Monorepo    | pnpm workspaces                                        |
+| Layer | Technology |
+|---|---|
+| Frontend | React 18, Vite, TypeScript, Tailwind CSS, Zustand, Recharts, `diff-match-patch` |
+| Backend | Node.js 20, Express, TypeScript, Zod, Helmet, `express-rate-limit` |
+| Database | PostgreSQL 15 + `pgvector` extension (Prisma ORM) |
+| AI Engine | Anthropic Claude API (`claude-sonnet-4-20250514`) + Deterministic Local Demo Mode |
+| Auth | JWT (`jsonwebtoken`) + `bcryptjs` with Role-Based Access Control |
+| Exports | Puppeteer (hardened PDF) & `docx` (Word `.docx`) |
+| Monorepo | `pnpm` workspaces (`packages/shared`, `packages/backend`, `packages/frontend`) |
 
 ---
 
-## Prerequisites
+## 7. Quick Start
 
-- **Node.js 20+** — [nodejs.org](https://nodejs.org)
-- **pnpm 8+** — `npm install -g pnpm`
-- **PostgreSQL 15** — with `pgvector` extension
-- **Anthropic API Key** — [console.anthropic.com](https://console.anthropic.com)
-
-### Enable pgvector in PostgreSQL
-
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-
----
-
-## Setup
+### Prerequisites
+- **Node.js 20+**
+- **pnpm 8+** (`npm install -g pnpm`)
+- **PostgreSQL 15** with the `pgvector` extension enabled (`CREATE EXTENSION IF NOT EXISTS vector;`)
+- **Anthropic API Key** *(optional for local workflow testing via `DEMO_MODE=true`)*
 
 ### 1. Install dependencies
-
 ```bash
 pnpm install
 ```
 
 ### 2. Configure environment
-
 ```bash
 cp .env.example packages/backend/.env
 ```
 
 Edit `packages/backend/.env`:
-
 ```env
 DATABASE_URL=postgresql://user:password@localhost:5432/lc_copilot
 ANTHROPIC_API_KEY=sk-ant-...
@@ -106,197 +146,118 @@ MAX_FILE_SIZE_MB=10
 VECTOR_DIMENSIONS=1536
 ```
 
-For local work without an Anthropic key, set `DEMO_MODE=true` with `NODE_ENV=development`. The app will use deterministic local parsing and rules, and shows a demo-mode banner. These results are for workflow testing and require a qualified review before use.
+> **Demo Mode (No API Key Required):** Set `DEMO_MODE=true` with `NODE_ENV=development` and leave `ANTHROPIC_API_KEY` empty. The app runs with deterministic local parsing and rules and displays a demo-mode indicator banner. Demo results are for workflow testing only.
 
 ### 3. Run database migrations
-
 ```bash
 pnpm db:migrate
 ```
 
-This runs `prisma migrate dev` and creates all tables including `vector(1536)` columns.
-
-### 4. Seed the database
-
+### 4. Seed knowledge base, users & test fixtures
 ```bash
 pnpm db:seed
 ```
+Seeds UCP 600 (Articles 1–39) + ISBP 821 knowledge chunks, 3 demo users, and 1 sample LC session with 8 clauses.
 
-Seeds:
-- UCP 600 (Articles 1–39) + ISBP 821 knowledge chunks into pgvector store
-- 3 demo users (see credentials below)
-- 1 demo LC session with 8 diverse clauses
-
-To add repeatable workflow fixtures, run:
-
+To load repeatable workflow fixtures (pending review, compliance escalation, and completed report):
 ```bash
 pnpm db:seed:testdata
 ```
-
-This creates three `TEST-DATA-*` sessions covering a pending review, compliance escalation, and completed report. The seed is idempotent; rerunning it resets only those fixtures to their starting state.
+`db:seed:testdata` is idempotent—rerunning it resets only the `TEST-DATA-*` fixtures to their starting state.
 
 ### 5. Start the application
-
 ```bash
 pnpm dev
 ```
-
-This starts both frontend and backend concurrently:
-- Backend API: `http://localhost:3001`
-- Frontend:    `http://localhost:5173`
+- **Backend API**: `http://localhost:3001` (health check: `GET /api/health`)
+- **Frontend UI**: `http://localhost:5173`
 
 ---
 
-## Demo Credentials
+## 8. Demo Credentials & Role-Based Access
 
-| Role               | Email                  | Password    |
-|--------------------|------------------------|-------------|
-| Trade RM           | trade.rm@bank.com      | password123 |
-| Compliance Officer | compliance@bank.com    | password123 |
-| Admin              | admin@bank.com         | password123 |
+| Role | Email | Password |
+|---|---|---|
+| Trade RM (`TRADE_RM`) | `trade.rm@bank.com` | `password123` |
+| Compliance Officer (`COMPLIANCE_OFFICER`) | `compliance@bank.com` | `password123` |
+| Admin (`ADMIN`) | `admin@bank.com` | `password123` |
 
----
-
-## Key API Endpoints
-
-### Authentication
-
-```
-POST   /api/auth/login          → { token, user }
-POST   /api/auth/refresh        → { token }
-```
-
-### LC Sessions
-
-```
-POST   /api/lc/sessions                        → Create session
-GET    /api/lc/sessions?status=&page=&limit=   → List sessions (paginated)
-GET    /api/lc/sessions/:id                    → Get full session
-POST   /api/lc/sessions/:id/parse              → Parse raw LC text into clauses
-POST   /api/lc/sessions/:id/analyse            → SSE: stream risk analysis per clause
-PATCH  /api/lc/sessions/:id/status             → Update session status
-GET    /api/lc/sessions/:id/report             → Generate scrutiny report
-GET    /api/lc/sessions/:id/export/pdf         → Download PDF report
-GET    /api/lc/sessions/:id/export/docx        → Download DOCX report
-```
-
-### Clauses
-
-```
-POST   /api/clauses/:id/decision   → Record officer decision
-POST   /api/clauses/:id/escalate   → Escalate clause to compliance
-POST   /api/clauses/:id/feedback   → Submit AI feedback rating
-```
-
-### Compliance (COMPLIANCE_OFFICER / ADMIN only)
-
-```
-GET    /api/compliance/dashboard                  → Full dashboard data
-POST   /api/compliance/escalations/:id/resolve    → Resolve escalation
-```
+| Capability | `TRADE_RM` | `COMPLIANCE_OFFICER` | `ADMIN` |
+|---|:---:|:---:|:---:|
+| Create LC session & analyse clauses | ✓ | ✓ | ✓ |
+| View & act on own sessions | ✓ | ✓ | ✓ |
+| View & act on **all** sessions | ✗ | ✓ | ✓ |
+| Record decisions, escalate, export PDF/DOCX | ✓ | ✓ | ✓ |
+| Compliance Dashboard & resolve escalations | ✗ | ✓ | ✓ |
 
 ---
 
-## Role-Based Access
+## 9. AI Agents & Bank Policy Rules
 
-| Feature                     | TRADE_RM | COMPLIANCE_OFFICER | ADMIN |
-|-----------------------------|----------|--------------------|-------|
-| Create LC session           | ✓        | ✓                  | ✓     |
-| View own sessions           | ✓        | ✓                  | ✓     |
-| View all sessions           | ✗        | ✓                  | ✓     |
-| Analyse clauses             | ✓        | ✓                  | ✓     |
-| Record officer decisions    | ✓        | ✓                  | ✓     |
-| Escalate clauses            | ✓        | ✓                  | ✓     |
-| Resolve escalations         | ✗        | ✓                  | ✓     |
-| Compliance dashboard        | ✗        | ✓                  | ✓     |
-| Export PDF/DOCX             | ✓        | ✓                  | ✓     |
+### AI Agents
+| Agent | Model | Temp | Responsibility |
+|---|---|---:|---|
+| `clauseParser` | `claude-sonnet-4-20250514` | `0.1` | Segment raw LC text into 11 typed UCP 600 clauses |
+| `riskAnalyser` | `claude-sonnet-4-20250514` | `0.2` | Combine pgvector RAG + bank rules to classify risk & detect soft clauses |
+| `wordingGenerator` | `claude-sonnet-4-20250514` | `0.4` | Draft 1–2 bank-safe, ICC-aligned alternative wordings |
+| `reportGenerator` | `claude-sonnet-4-20250514` | `0.3` | Synthesize formal executive LC Scrutiny Reports |
 
----
-
-## AI Agents
-
-| Agent              | Model                        | Temperature | Purpose                               |
-|--------------------|------------------------------|-------------|---------------------------------------|
-| clauseParser       | claude-sonnet-4-20250514     | 0.1         | Segment LC text into typed clauses    |
-| riskAnalyser       | claude-sonnet-4-20250514     | 0.2         | Assess UCP 600 compliance + risk      |
-| wordingGenerator   | claude-sonnet-4-20250514     | 0.4         | Propose ICC-aligned alternatives      |
-| reportGenerator    | claude-sonnet-4-20250514     | 0.3         | Generate formal scrutiny reports      |
-
-All agent calls are logged to the `ApiUsageLog` table with model, token count, latency, and clause/session IDs.
-
----
-
-## Adding New Bank Rules
-
-Edit `packages/backend/src/rules/bankRules.config.json`:
-
+### Extending Bank Policy Rules
+Add or edit rules in `packages/backend/src/rules/bankRules.config.json`:
 ```json
 {
   "rules": [
     {
       "id": "RULE_007",
-      "name": "My New Rule",
-      "description": "Description of what this rule checks for",
+      "name": "Custom Policy Rule",
+      "description": "What this policy checks for",
       "severity": "HIGH",
-      "patterns": [
-        "literal phrase to match",
-        "regex [0-9]+ pattern"
-      ]
+      "patterns": ["literal phrase", "regex [0-9]+ pattern"]
     }
   ]
 }
 ```
-
-Patterns support both:
-- **Literal strings** — case-insensitive substring match
-- **Regex patterns** — passed to `new RegExp(pattern, 'i')`
-
-The rules engine runs before every Claude API call, injecting matched rules into the risk analyser prompt.
+Patterns support case-insensitive regex and literal matching and are injected into `riskAnalyser` before every LLM call.
 
 ---
 
-## SSE Streaming Flow
+## 10. Key API Endpoints
 
-The `/api/lc/sessions/:id/analyse` endpoint streams analysis results via Server-Sent Events:
-
-```
-Client                           Server
-  |                                |
-  |-- POST /analyse ─────────────→|
-  |                                | (for each clause)
-  |← data: { clauseId, analysis, alternatives } --|
-  |← data: { clauseId, analysis, alternatives } --|
-  |← data: { clauseId, analysis, alternatives } --|
-  |← data: { type: "COMPLETE" } ------------------|
-```
-
-Frontend uses an authenticated `fetch()` stream in the `useClauseReview` hook to update the Zustand store in real time as each clause is analysed.
+| Group | Endpoint | Description |
+|---|---|---|
+| **Health** | `GET /api/health` | Service status + `analysisMode` (`AI` \| `DEMO_RULES` \| `UNCONFIGURED`) |
+| **Auth** | `POST /api/auth/login`, `POST /api/auth/refresh` | Authenticate & refresh JWT |
+| **Sessions** | `POST /api/lc/sessions`, `GET /api/lc/sessions`, `GET /api/lc/sessions/:id` | Create, list, and fetch LC sessions |
+| **Analysis** | `POST /api/lc/sessions/:id/parse`, `POST /api/lc/sessions/:id/analyse` | Segment clauses & stream risk/wording analysis (SSE) |
+| **Reports** | `GET /api/lc/sessions/:id/report`, `.../export/pdf`, `.../export/docx` | Generate Scrutiny Report & export PDF/DOCX |
+| **Status** | `PATCH /api/lc/sessions/:id/status` | Update session status (`COMPLETED`, etc.) |
+| **Clauses** | `POST /api/clauses/:id/decision`, `.../escalate`, `.../feedback` | Record decision, escalate to Compliance, rate AI |
+| **Compliance** | `GET /api/compliance/dashboard`, `POST /api/compliance/escalations/:id/resolve` | Compliance KPIs & escalation resolution (`COMPLIANCE_OFFICER` / `ADMIN`) |
 
 ---
 
-## Project Structure
+## 11. Project Structure
 
-```
+```text
 lc-copilot/
+├── PRD.md                     # Product Requirements Document
+├── DESIGN.md                  # UI Design System & Improvement Log
 ├── packages/
-│   ├── shared/          # TypeScript types, Zod schemas, enums
-│   ├── backend/
-│   │   └── src/
-│   │       ├── agents/  # Claude AI agent functions
-│   │       ├── rag/     # pgvector embeddings + UCP 600 seed
-│   │       ├── rules/   # Bank rules engine
-│   │       ├── routes/  # Express route handlers
-│   │       ├── middleware/  # Auth, audit, error handling
-│   │       ├── services/    # Business logic
-│   │       └── prisma/      # Schema + seed script
-│   └── frontend/
-│       └── src/
-│           ├── pages/       # Route-level page components
-│           ├── components/  # Reusable UI components
-│           ├── hooks/       # Custom React hooks
-│           ├── store/       # Zustand state management
-│           └── api/         # Axios API client
+│   ├── shared/                # Shared TypeScript types, enums & Zod schemas
+│   ├── backend/src/
+│   │   ├── agents/            # 4 AI agents + demo/live mode router
+│   │   ├── rag/               # pgvector store, embeddings & UCP 600/ISBP 821 seed
+│   │   ├── rules/             # Deterministic bank policy engine + config
+│   │   ├── routes/            # Auth, LC session, clause & compliance routes
+│   │   ├── middleware/        # JWT auth/RBAC, AuditLog, error handler
+│   │   ├── services/          # Session orchestration, feedback, PDF/DOCX export
+│   │   └── prisma/            # Schema, migrations, base seed & testdata seed
+│   └── frontend/src/
+│       ├── pages/             # Dashboard, NewLCReview, ClauseReview, ScrutinyReport, ComplianceDashboard
+│       ├── components/        # Layout, LC redline/upload/UCP components, report & shared UI
+│       ├── hooks/             # useLCSession, useClauseReview (SSE), useExport
+│       ├── store/             # Zustand state store
+│       └── api/               # Axios client & payload mappers
 ├── pnpm-workspace.yaml
-└── .env.example
+└── package.json
 ```
-
